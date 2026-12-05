@@ -11,6 +11,7 @@ import Support from './src/Support';
 import Account from './src/Account';
 import { Header, TabBar } from './src/Chrome';
 import Notes from './src/Notes';
+import { useLang } from './src/lang';
 import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
@@ -56,6 +57,7 @@ function List({ items }) {
 }
 
 export default function App() {
+  const { t: tr } = useLang();
   const [tab, setTab] = useState('sos');
   const [access, setAccess] = useState('none'); // none, support, full
   const [hidden, setHidden] = useState(false);
@@ -116,7 +118,7 @@ export default function App() {
       <ScrollView key={tab} contentContainerStyle={s.content}>
         {tab === 'sos' && (<View>
           {req.state !== 'idle' && <ContactAlert />}
-          {req.state === 'idle' ? <SosScreen req={req} onSos={sos} /> : <Button title="Close" kind="outline" onPress={() => setReq(IDLE)} />}
+          {req.state === 'idle' ? <SosScreen req={req} onSos={sos} /> : <Button title={tr('Close')} kind="outline" onPress={() => setReq(IDLE)} />}
           {req.state === 'idle' && <HomeCards onContacts={() => setTab('support')} onLessons={() => setTab('learn')} onSupport={() => setTab('support')} />}
         </View>)}
         {tab === 'support' && <Support items={ABUSE} onSos={() => setTab('sos')} />}

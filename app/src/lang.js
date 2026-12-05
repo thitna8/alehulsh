@@ -19,6 +19,21 @@ const AM = {
   'Short guidance you can read any time.': 'በማንኛውም ጊዜ የምታነቢው አጭር መመሪያ።',
   'Understand abuse': 'ስለ ጥቃት እወቂ',
   'Private and free. Nothing here alerts anyone.': 'የግል እና ነፃ። እዚህ ምንም ነገር ለማንም መልዕክት አይልክም።',
+  'Reach your trusted contacts': 'ለምታምኛቸው ሰዎች አሳውቂ',
+  'Finding your location… You can already call.': 'ያለሽበትን ቦታ እየፈለግን ነው… አሁንም መደወል ትችያለሽ።',
+  'Location ready': 'ቦታሽ ተገኝቷል',
+  'It is added to your text.': 'በጽሑፍ መልዕክትሽ ላይ ተጨምሯል።',
+  'Location permission is off. Your text will be sent without location.': 'የቦታ ፈቃድ ጠፍቷል። መልዕክትሽ ያለ ቦታ ይላካል።',
+  'Could not find your location. Your text will be sent without it.': 'ቦታሽን ማግኘት አልተቻለም። መልዕክትሽ ያለ ቦታ ይላካል።',
+  'Update location': 'ቦታ አድስ',
+  'No trusted contacts saved. Add them on the Support tab.': 'የታመነ ሰው አልተመዘገበም። በድጋፍ ገጽ ላይ ጨምሪ።',
+  'Call': 'ደውዪ',
+  'Text my location': 'ቦታዬን ላኪ',
+  'Text for help': 'የእርዳታ መልዕክት ላኪ',
+  'Your phone opens the message. You must press send.': 'ስልክሽ መልዕክቱን ይከፍታል። ላክ የሚለውን መንካት አለብሽ።',
+  'I need help. Please call me. I could not attach my location.': 'እርዳታ እፈልጋለሁ። እባክዎ ይደውሉልኝ። ቦታዬን ማያያዝ አልቻልኩም።',
+  'I need help. Please call me. My location at': 'እርዳታ እፈልጋለሁ። እባክዎ ይደውሉልኝ። ያለሁበት ቦታ በ',
+  'Close': 'ዝጋ',
 };
 
 let lang = 'en';

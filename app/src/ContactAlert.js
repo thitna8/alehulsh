@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, Pressable, Linking, Platform, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
+import { useLang } from './lang';
 
 const KEY = 'alehulish.contacts';
 const WAIT_MS = 15000;
@@ -27,6 +28,7 @@ async function findPosition() {
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 export default function ContactAlert() {
+  const { t } = useLang();
   const [contacts, setContacts] = useState(null);
   const [pos, setPos] = useState(null);
   const [state, setState] = useState('finding'); // finding, found, denied, failed
@@ -47,10 +49,10 @@ export default function ContactAlert() {
   }, []);
 
   const message = () => {
-    if (!pos) return 'I need help. Please call me. I could not attach my location.';
+    if (!pos) return t('I need help. Please call me. I could not attach my location.');
     const { latitude, longitude, accuracy } = pos.coords;
     const near = accuracy ? ', within about ' + Math.round(accuracy) + ' m' : '';
-    return 'I need help. Please call me. My location at ' + clock(pos.timestamp) + near +
+    return t('I need help. Please call me. My location at') + ' ' + clock(pos.timestamp) + near +
       ': https://maps.google.com/?q=' + latitude.toFixed(6) + ',' + longitude.toFixed(6);
   };
 
@@ -58,34 +60,34 @@ export default function ContactAlert() {
   const text = (phone) => open('sms:' + phone + (Platform.OS === 'ios' ? '&' : '?') + 'body=' + encodeURIComponent(message()));
 
   const status = {
-    finding: 'Finding your location… You can already call.',
-    found: pos ? 'Location ready (' + clock(pos.timestamp) + '). It is added to your text.' : '',
-    denied: 'Location permission is off. Your text will be sent without location.',
-    failed: 'Could not find your location. Your text will be sent without it.',
+    finding: t('Finding your location… You can already call.'),
+    found: pos ? t('Location ready') + ' (' + clock(pos.timestamp) + '). ' + t('It is added to your text.') : '',
+    denied: t('Location permission is off. Your text will be sent without location.'),
+    failed: t('Could not find your location. Your text will be sent without it.'),
   }[state];
 
   return (
     <View style={s.card}>
-      <Text style={s.title}>Reach your trusted contacts</Text>
+      <Text style={s.title}>{t('Reach your trusted contacts')}</Text>
       <Text style={s.body}>{status}</Text>
       {state !== 'finding' ? (
-        <Pressable accessibilityRole="button" onPress={locate}><Text style={s.link}>Update location</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={locate}><Text style={s.link}>{t('Update location')}</Text></Pressable>
       ) : null}
-      {contacts && contacts.length === 0 ? <Text style={s.body}>No trusted contacts saved. Add them on the Support tab.</Text> : null}
+      {contacts && contacts.length === 0 ? <Text style={s.body}>{t('No trusted contacts saved. Add them on the Support tab.')}</Text> : null}
       {contacts && contacts.map((c) => (
         <View key={c.phone} style={s.contact}>
           <Text style={s.name}>{c.name}</Text>
           <View style={s.row}>
             <Pressable accessibilityRole="button" accessibilityLabel={'Call ' + c.name} onPress={() => open('tel:' + c.phone)} style={[s.btn, s.call]}>
-              <Text style={s.btnText}>Call</Text>
+              <Text style={s.btnText}>{t('Call')}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={'Text ' + c.name} onPress={() => text(c.phone)} style={s.btn}>
-              <Text style={s.btnText}>{pos ? 'Text my location' : 'Text for help'}</Text>
+              <Text style={s.btnText}>{t(pos ? 'Text my location' : 'Text for help')}</Text>
             </Pressable>
           </View>
         </View>
       ))}
-      {contacts && contacts.length > 0 ? <Text style={s.small}>Your phone opens the message. You must press send.</Text> : null}
+      {contacts && contacts.length > 0 ? <Text style={s.small}>{t('Your phone opens the message. You must press send.')}</Text> : null}
       {error ? <Text style={s.error}>{error}</Text> : null}
     </View>
   );
