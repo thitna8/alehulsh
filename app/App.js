@@ -10,6 +10,7 @@ import Lessons from './src/Lessons';
 import Support from './src/Support';
 import Account from './src/Account';
 import { Header, TabBar } from './src/Chrome';
+import Notes from './src/Notes';
 import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
@@ -87,11 +88,7 @@ export default function App() {
   if (intro) return <Opening onDone={() => setIntro(false)} />;
 
   if (hidden) {
-    return (
-      <Pressable style={s.notes} onLongPress={() => setHidden(false)}>
-        <Text style={s.notesTitle}>Notes</Text><Text style={s.body}>No notes yet.</Text>
-      </Pressable>
-    );
+    return <Notes onReturn={() => setHidden(false)} />;
   }
 
   if (access === 'none') {
