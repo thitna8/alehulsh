@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ChevronRight,
@@ -12,6 +12,8 @@ import {
   Trash2,
   AlertTriangle,
   Plus,
+  Mic,
+  Square,
 } from "lucide-react";
 import { EMERGENCY_PHONE } from "../../constants";
 import {
@@ -30,10 +32,18 @@ import { Button, Card, Input, SectionTitle } from "../../components/kit";
 const CATEGORY_ICONS: Record<string, React.ReactNode> = {
   dv: <ShieldCheck className="h-5 w-5 text-[#1E7F74]" />,
   healthcare: <Stethoscope className="h-5 w-5 text-[#102A43]" />,
-  psychosocial: <HeartHandshake className="h-5 w-5 text-[#239B68]" />,
   legal: <Scale className="h-5 w-5 text-[#102A43]" />,
+  psychosocial: <HeartHandshake className="h-5 w-5 text-[#239B68]" />,
+  hotlines: <Phone className="h-5 w-5 text-[#D92D20]" />,
   confidential: <Lock className="h-5 w-5 text-[#1E7F74]" />,
 };
+
+interface LocalAudioEntry {
+  id: string;
+  label: string;
+  createdAt: string;
+  url: string;
+}
 
 export default function SupportScreen() {
   const { privateNotes } = useAppState();
@@ -42,12 +52,67 @@ export default function SupportScreen() {
   const [abuseOpen, setAbuseOpen] = useState(false);
   const [noteLabel, setNoteLabel] = useState("");
   const [noteBody, setNoteBody] = useState("");
+  const [audioLogs, setAudioLogs] = useState<LocalAudioEntry[]>([]);
+  const [recording, setRecording] = useState(false);
+  const [audioStatus, setAudioStatus] = useState("");
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const saveNote = () => {
     if (!noteBody.trim()) return;
     addPrivateNote(noteLabel || "Private Incident Note", noteBody);
     setNoteLabel("");
     setNoteBody("");
+  };
+
+  const toggleRecording = async () => {
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setAudioStatus("Audio recording is unavailable in this browser — use Private Notes above.");
+      return;
+    }
+    try {
+      setAudioStatus("");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const chunks: BlobPart[] = [];
+      const rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const url = URL.createObjectURL(blob);
+        setAudioLogs((prev) => [
+          {
+            id: `aud-${Date.now()}`,
+            label: `Private Voice Log #${prev.length + 1}`,
+            createdAt: new Date().toISOString(),
+            url,
+          },
+          ...prev,
+        ]);
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      setAudioStatus("Microphone access declined — use Private Notes above.");
+    }
+  };
+
+  const deleteAudioLog = (id: string) => {
+    setAudioLogs((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (target) URL.revokeObjectURL(target.url);
+      return prev.filter((a) => a.id !== id);
+    });
   };
 
   return (
@@ -172,9 +237,9 @@ export default function SupportScreen() {
           })}
         </section>
 
-        {/* Private Notes (Local Only, Zero Auto-Alerts) */}
+        {/* Private Notes & Local Audio Log (On-Device Only, Zero Auto-Alerts) */}
         <section className="space-y-2.5">
-          <SectionTitle kicker="On-Device Only" title="Private Safety Notes" />
+          <SectionTitle kicker="On-Device Only" title="Private Safety Notes & Audio Log" />
           <Card className="space-y-3">
             <p className="text-[12px] leading-relaxed text-[#486581]">{PRIVATE_RECORDING_DISCLAIMER}</p>
             <Input
@@ -193,9 +258,44 @@ export default function SupportScreen() {
                 className="w-full rounded-xl border border-[#D9E2EC] bg-white p-3 text-[14px] text-[#102A43] placeholder:text-[#829AB1] focus:border-[#1E7F74] focus:outline-none"
               />
             </label>
-            <Button variant="secondary" full onClick={saveNote} disabled={!noteBody.trim()}>
-              <Plus className="h-4 w-4" /> Save Private Note
-            </Button>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button variant="secondary" full onClick={saveNote} disabled={!noteBody.trim()}>
+                <Plus className="h-4 w-4" /> Save Private Note
+              </Button>
+              <Button
+                variant={recording ? "emergency" : "outline"}
+                full
+                onClick={() => void toggleRecording()}
+              >
+                {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                {recording ? "Stop Audio Log" : "Record Local Audio"}
+              </Button>
+            </div>
+            {audioStatus && <p className="text-[12px] text-[#B45309]">{audioStatus}</p>}
+
+            {audioLogs.length > 0 && (
+              <ul className="space-y-2 border-t border-[#E4E7EC] pt-3">
+                {audioLogs.map((a) => (
+                  <li key={a.id} className="space-y-2 rounded-xl bg-[#F8F9FA] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[13px] font-bold text-[#102A43]">{a.label}</p>
+                      <button
+                        type="button"
+                        onClick={() => deleteAudioLog(a.id)}
+                        className="grid h-8 w-8 place-items-center rounded-lg text-[#627D98] hover:bg-[#FEF3F2] hover:text-[#D92D20]"
+                        aria-label={`Delete ${a.label}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <audio controls src={a.url} className="w-full h-9" />
+                    <p className="text-[11px] text-[#829AB1]">
+                      {new Date(a.createdAt).toLocaleString()} · Stored in local session only
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
 
             {privateNotes.length > 0 && (
               <ul className="space-y-2 border-t border-[#E4E7EC] pt-3">

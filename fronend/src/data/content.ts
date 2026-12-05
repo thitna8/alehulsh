@@ -367,16 +367,16 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
   {
     id: "dv",
     title: "Domestic Violence Support",
-    description: "Confidential help for anyone facing harm at home.",
+    description: "Confidential help, safety planning, and shelter referrals.",
     items: [
       { title: "What you can expect", content: "Support services listen first. They can help you understand your options — staying safe now, planning, or connecting to legal help — without pressuring you to decide. Information is confidential." },
-      { title: "Immediate safety", content: "If you are in danger right now, use the SOS button or your emergency call. You do not need to explain or justify it. Help is available at any hour." },
-      { title: "Finding a safe place", content: "Shelter locations are not published for your safety. A verified support organization will arrange a confidential referral to a safe place when needed." },
+      { title: "Confidential Shelter Notice", content: "Shelter street addresses are NEVER publicly exposed to protect survivors and staff. A verified support organization arranges a confidential referral when safe housing is needed." },
+      { title: "Immediate safety", content: "If you are in danger right now, use the SOS button or call 991. You do not need to explain or justify it." },
     ],
   },
   {
     id: "healthcare",
-    title: "Healthcare & Medical Care",
+    title: "Healthcare",
     description: "Urgent hospital care, 72-hour PEP window, and confidential clinical support.",
     items: [
       { title: "Hospital One-Stop Centers", content: "Public referral hospitals provide medical treatment, emergency contraception, HIV post-exposure prophylaxis (PEP within 72 hours), and forensic documentation." },
@@ -384,18 +384,9 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
     ],
   },
   {
-    id: "psychosocial",
-    title: "Psychosocial & Trauma Support",
-    description: "Emotional support, peer counseling, and recovery without pressure.",
-    items: [
-      { title: "Trauma-informed counseling", content: "Trained counselors listen without judgment and help you regain calm, plan next steps at your pace, and connect with safe housing if needed." },
-      { title: "Confidentiality", content: "You can speak with a counselor without giving your full identity upfront. Ask how notes are stored before sharing details." },
-    ],
-  },
-  {
     id: "legal",
-    title: "Ethiopian Legal Rights (General)",
-    description: "General education about Ethiopian legal protections — not legal advice.",
+    title: "Legal Aid & Rights",
+    description: "Ethiopian legal protections & legal aid referrals — not legal advice.",
     items: [
       { title: ETHIOPIAN_LEGAL_INFO.headline, content: ETHIOPIAN_LEGAL_INFO.maritalRapeNotice },
       { title: "Getting legal representation", content: ETHIOPIAN_LEGAL_INFO.referralGuidance },
@@ -403,12 +394,21 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
     ],
   },
   {
-    id: "confidential",
-    title: "Confidentiality & Device Safety",
-    description: "How your privacy is protected when you reach out.",
+    id: "psychosocial",
+    title: "Psychosocial Counseling",
+    description: "Emotional support, trauma counseling, and recovery at your pace.",
     items: [
-      { title: "Your data stays local", content: "In this prototype, private notes and contacts stay on your device. In production, precise location is only shared with an Assistance Worker after they accept your SOS." },
-      { title: "Device monitoring warning", content: DEVICE_MONITORING_WARNING },
+      { title: "Trauma-informed counseling", content: "Trained counselors listen without judgment and help you regain calm, plan next steps at your pace, and connect with safe housing if needed." },
+      { title: "Confidentiality", content: "You can speak with a counselor without giving your full identity upfront. Ask how notes are stored before sharing details." },
+    ],
+  },
+  {
+    id: "hotlines",
+    title: "Emergency Hotlines",
+    description: "Direct 24/7 police & crisis contacts.",
+    items: [
+      { title: "Ethiopian Federal Police (991)", content: "Dial 991 (or 911 in Addis Ababa — verify locally) for immediate police dispatch 24/7." },
+      { title: "Confidentiality & Device Safety", content: DEVICE_MONITORING_WARNING },
     ],
   },
 ];

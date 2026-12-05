@@ -240,24 +240,32 @@ function startSOSSearch() {
   }, ACCEPT_DELAY_MS);
 }
 
+function getActiveSos(reqId: string): SOSRequest | null {
+  const req = state.sosRequest;
+  if (!req || req.id !== reqId || req.status === "cancelled") return null;
+  return req;
+}
+
 async function beginStage1Search(reqId: string, useGps: boolean, manualArea?: string) {
-  if (!state.sosRequest || state.sosRequest.id !== reqId || state.sosRequest.status === "cancelled") return;
+  const active = getActiveSos(reqId);
+  if (!active) return;
   commit({
     sosRequest: {
-      ...state.sosRequest,
+      ...active,
       status: "searching",
       createdAt: Date.now(),
       gpsShared: useGps,
-      area: manualArea?.trim() || state.sosRequest.area,
+      area: manualArea?.trim() || active.area,
     },
   });
 
   if (useGps) {
     const resolved = await resolveCurrentLocation(true);
-    if (state.sosRequest && state.sosRequest.id === reqId && state.sosRequest.status !== "cancelled") {
+    const latest = getActiveSos(reqId);
+    if (latest) {
       commit({
         sosRequest: {
-          ...state.sosRequest,
+          ...latest,
           area: resolved.area,
           address: resolved.address,
           lat: resolved.lat,
@@ -265,6 +273,8 @@ async function beginStage1Search(reqId: string, useGps: boolean, manualArea?: st
           gpsShared: true,
         },
       });
+    } else {
+      return;
     }
   }
   startSOSSearch();

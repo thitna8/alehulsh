@@ -108,7 +108,7 @@ export default function ContactsScreen() {
                 <label className="flex items-center justify-between rounded-xl border border-[#D9E2EC] bg-[#F8F9FA] px-4 py-3">
                   <span className="flex items-center gap-2 text-[14px] font-semibold text-[#102A43]">
                     <Star className={`h-4 w-4 ${isEmergency ? "fill-[#B45309] text-[#B45309]" : "text-[#829AB1]"}`} />
-                    Pin on Home for 1-tap call
+                    Star as priority emergency responder
                   </span>
                   <button
                     type="button"
