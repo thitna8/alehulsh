@@ -1,9 +1,10 @@
 /**
- * Requests Service Abstraction — mirrors backend.js SOS lifecycle, privacy guarantees,
- * and offline SOS queueing + Background Sync registration.
+ * Requests Service Abstraction — wires server.js SOS endpoints + SSE streams
+ * when signed in under VITE_API_MODE="live", with local offline queueing & demo fallback.
  */
 import { DEMO_ADDIS_AREAS } from "../data/mockData";
-import type { SOSRequest } from "../types";
+import type { SOSRequest, SOSStatus } from "../types";
+import { apiClient, openEventStream, type ApiErrorPayload, type EventStreamHandle } from "./apiClient";
 import { readJSON, storage, writeJSON } from "./storage";
 
 export interface Coords {
@@ -20,6 +21,22 @@ export interface QueuedSOSRecord {
   gpsShared: boolean;
   status: "queued_offline";
   triggerSource: "manual" | "voice" | "shortcut";
+}
+
+export interface ServerRequestSnapshot {
+  id: string;
+  status: "offered" | "accepted" | "declined" | "none" | "cancelled" | "completed";
+  offeredHelperId?: string | null;
+  acceptedHelperId?: string | null;
+  distanceKm?: number | null;
+  offerExpiresAt?: number | null;
+  createdAt?: number;
+  acceptedAt?: number | null;
+  completedAt?: number | null;
+  cancelledAt?: number | null;
+  fallbackTriggered?: boolean;
+  fallbackTriggeredAt?: number | null;
+  approxLocation?: { lat: number; lng: number };
 }
 
 const OFFLINE_SOS_QUEUE_KEY = "alehulish:offlineSosQueue";
@@ -76,9 +93,80 @@ export async function registerSOSSyncTag(): Promise<boolean> {
       return true;
     }
   } catch {
-    // Background Sync API unavailable (e.g. Safari/Firefox) — online listener handles fallback
+    // Background Sync API unavailable — online listener handles fallback
   }
   return false;
+}
+
+export function mapServerSnapshotToStatus(snapshot: ServerRequestSnapshot): SOSStatus {
+  if (snapshot.status === "cancelled") return "cancelled";
+  if (snapshot.status === "completed") return "completed";
+  if (snapshot.status === "accepted") return "accepted";
+  if (snapshot.status === "none") return "none_available";
+  if (snapshot.fallbackTriggered) return "none_available";
+  if (snapshot.status === "offered" && snapshot.offeredHelperId) return "worker_found";
+  return "searching";
+}
+
+export async function createLiveSOSRequest(location: Coords) {
+  return apiClient.post<{
+    id: string;
+    status: ServerRequestSnapshot["status"];
+    offeredHelperId: string | null;
+    distanceKm: number | null;
+    triedHelperIds: string[];
+    womanVerified: boolean;
+    serverManaged: boolean;
+  }>("/api/requests", {
+    location,
+    serverManaged: true,
+  });
+}
+
+export function watchLiveSOSRequest(
+  requestId: string,
+  onSnapshot: (snapshot: ServerRequestSnapshot | null) => void,
+  onError?: (err: ApiErrorPayload) => void
+): EventStreamHandle {
+  return openEventStream(`/api/requests/${encodeURIComponent(requestId)}/watch`, {
+    events: {
+      snapshot: (data) => onSnapshot((data as ServerRequestSnapshot | null) ?? null),
+      error: (err) => {
+        if (err && typeof err === "object") {
+          const e = err as { code?: string; message?: string };
+          onError?.({ code: e.code || "sse-error", message: e.message || "Request stream error." });
+        }
+      },
+    },
+    onError,
+  });
+}
+
+export async function pushLiveSOSLocation(requestId: string, location: Coords) {
+  return apiClient.post<{ location: Coords & { updatedAt: number } }>(
+    `/api/requests/${encodeURIComponent(requestId)}/location`,
+    { location }
+  );
+}
+
+export async function cancelLiveSOSRequest(requestId: string) {
+  return apiClient.post<{ id: string; status: "cancelled" }>(
+    `/api/requests/${encodeURIComponent(requestId)}/cancel`
+  );
+}
+
+export async function completeLiveSOSRequest(requestId: string) {
+  return apiClient.post<{ id: string; status: "completed" }>(
+    `/api/requests/${encodeURIComponent(requestId)}/complete`
+  );
+}
+
+export async function submitHelperReport(requestId: string, helperId: string, reason: string) {
+  return apiClient.post<{ id: string; status: string }>("/api/reports", {
+    requestId,
+    helperId,
+    reason,
+  });
 }
 
 export function resolveCurrentLocation(locationSharingEnabled: boolean): Promise<{

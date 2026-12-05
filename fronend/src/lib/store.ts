@@ -7,6 +7,7 @@ import type {
   PlanType,
   PrivateNote,
   SOSRequest,
+  SOSStatus,
   TrustedContact,
   VoiceGuardConfig,
   WorkerRequest,
@@ -38,13 +39,27 @@ import {
   setStoredLocationConsent,
   unlockWithPin,
 } from "../services/discretion";
+import {
+  ApiClientError,
+  getAuthToken,
+  isLiveApiEnabled,
+  type EventStreamHandle,
+} from "../services/apiClient";
 import { authService } from "../services/auth";
 import {
+  cancelLiveSOSRequest,
   clearOfflineSOSQueue,
+  completeLiveSOSRequest,
+  createLiveSOSRequest,
   enqueueOfflineSOS,
   loadOfflineSOSQueue,
+  mapServerSnapshotToStatus,
+  pushLiveSOSLocation,
   resolveCurrentLocation,
   STALE_SOS_THRESHOLD_MS,
+  submitHelperReport,
+  watchLiveSOSRequest,
+  type ServerRequestSnapshot,
 } from "../services/requests";
 import { readJSON, storage, writeJSON } from "../services/storage";
 
@@ -184,8 +199,24 @@ let sosTimer: number | null = null;
 let submitTimer: number | null = null;
 let offerTimer: number | null = null;
 let arriveTimer: number | null = null;
+let liveSosStream: EventStreamHandle | null = null;
+let geoWatchId: number | null = null;
+let lastLocationPushAt = 0;
+
+function stopLiveTracking() {
+  if (liveSosStream) {
+    liveSosStream.close();
+    liveSosStream = null;
+  }
+  if (geoWatchId !== null && typeof navigator !== "undefined" && navigator.geolocation) {
+    navigator.geolocation.clearWatch(geoWatchId);
+    geoWatchId = null;
+  }
+  lastLocationPushAt = 0;
+}
 
 function clearSOSTimers() {
+  stopLiveTracking();
   if (sosTimer) {
     clearTimeout(sosTimer);
     sosTimer = null;
@@ -201,6 +232,121 @@ function clearSOSTimers() {
   if (arriveTimer) {
     clearTimeout(arriveTimer);
     arriveTimer = null;
+  }
+}
+
+function shouldUseLiveSos(): boolean {
+  return isLiveApiEnabled() && Boolean(getAuthToken());
+}
+
+function startLiveLocationWatch(requestId: string) {
+  if (!state.settings.locationSharing) return;
+  if (typeof navigator === "undefined" || !navigator.geolocation) return;
+  if (geoWatchId !== null) {
+    navigator.geolocation.clearWatch(geoWatchId);
+  }
+  geoWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const now = Date.now();
+      if (now - lastLocationPushAt < 3000) return;
+      lastLocationPushAt = now;
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      if (state.sosRequest && state.sosRequest.id === requestId) {
+        commit({
+          sosRequest: {
+            ...state.sosRequest,
+            lat,
+            lng,
+            address: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          },
+        });
+      }
+      void pushLiveSOSLocation(requestId, { lat, lng }).catch(() => {});
+    },
+    () => {
+      // Ignore transient watch errors; initial coordinates remain active
+    },
+    { enableHighAccuracy: true, maximumAge: 5000 }
+  );
+}
+
+function applyServerSnapshot(snapshot: ServerRequestSnapshot | null) {
+  if (!snapshot || !state.sosRequest) return;
+  const nextStatus = mapServerSnapshotToStatus(snapshot);
+  const helperId = snapshot.acceptedHelperId || snapshot.offeredHelperId || state.sosRequest.workerId;
+  const helperLabel = helperId
+    ? helperId === "helper-1"
+      ? "Test Helper 1"
+      : helperId === "helper-2"
+      ? "Test Helper 2"
+      : helperId
+    : state.sosRequest.workerName;
+
+  if (["cancelled", "completed", "none_available"].includes(nextStatus)) {
+    stopLiveTracking();
+  }
+
+  commit({
+    sosRequest: {
+      ...state.sosRequest,
+      id: snapshot.id,
+      status: nextStatus,
+      workerId: helperId || undefined,
+      offeredHelperId: snapshot.offeredHelperId || state.sosRequest.offeredHelperId,
+      workerName: helperLabel,
+      distanceKm: snapshot.distanceKm ?? state.sosRequest.distanceKm,
+      workerEta:
+        snapshot.distanceKm != null
+          ? Math.max(2, Math.round(snapshot.distanceKm * 4))
+          : state.sosRequest.workerEta,
+      offerSentAt: snapshot.offerExpiresAt ? snapshot.offerExpiresAt - OFFER_WINDOW_MS : state.sosRequest.offerSentAt,
+      offerExpiresAt: snapshot.offerExpiresAt ?? undefined,
+      acceptedAt: snapshot.acceptedAt ?? state.sosRequest.acceptedAt,
+      completedAt: snapshot.completedAt ?? state.sosRequest.completedAt,
+      fallbackTriggered: Boolean(snapshot.fallbackTriggered),
+      isLiveServer: true,
+    },
+  });
+}
+
+async function dispatchToLiveServer(req: SOSRequest) {
+  const lat = req.lat ?? DEMO_ADDIS_AREAS[0].lat;
+  const lng = req.lng ?? DEMO_ADDIS_AREAS[0].lng;
+
+  const created = await createLiveSOSRequest({ lat, lng });
+  const initialStatus: SOSStatus =
+    created.status === "none"
+      ? "none_available"
+      : created.status === "offered" && created.offeredHelperId
+      ? "worker_found"
+      : "searching";
+
+  const liveReq: SOSRequest = {
+    ...req,
+    id: created.id,
+    status: initialStatus,
+    offeredHelperId: created.offeredHelperId || undefined,
+    workerId: created.offeredHelperId || undefined,
+    workerName:
+      created.offeredHelperId === "helper-1"
+        ? "Test Helper 1"
+        : created.offeredHelperId === "helper-2"
+        ? "Test Helper 2"
+        : created.offeredHelperId || undefined,
+    distanceKm: created.distanceKm ?? undefined,
+    offerSentAt: created.status === "offered" ? Date.now() : undefined,
+    offerExpiresAt: created.status === "offered" ? Date.now() + OFFER_WINDOW_MS : undefined,
+    isLiveServer: true,
+  };
+
+  commit({ sosRequest: liveReq });
+
+  if (initialStatus !== "none_available") {
+    liveSosStream = watchLiveSOSRequest(created.id, applyServerSnapshot, () => {
+      // Keep current state on transient SSE disconnect; browser EventSource auto-reconnects
+    });
+    startLiveLocationWatch(created.id);
   }
 }
 
@@ -223,6 +369,8 @@ function startSOSSearch() {
         ...state.sosRequest,
         status: "worker_found",
         offerSentAt: Date.now(),
+        offeredHelperId: "helper-1",
+        workerId: "helper-1",
         workerName: "Marta Bekele",
       },
     });
@@ -235,6 +383,7 @@ function startSOSSearch() {
           ...state.sosRequest,
           status: "accepted",
           acceptedAt: Date.now(),
+          workerId: "helper-1",
           workerName: "Marta Bekele",
           workerEta: 6,
         },
@@ -295,32 +444,45 @@ async function beginStage1Search(reqId: string, useGps: boolean, manualArea?: st
     },
   });
 
+  let finalReq: SOSRequest = {
+    ...updatedReq,
+    status: "searching",
+  };
+
   if (useGps) {
     const resolved = await resolveCurrentLocation(true);
     const latest = getActiveSos(reqId);
-    if (latest) {
-      commit({
-        sosRequest: {
-          ...latest,
-          area: resolved.area,
-          address: resolved.address,
-          lat: resolved.lat,
-          lng: resolved.lng,
-          gpsShared: true,
-          status: "searching",
-        },
-      });
-    } else {
-      return;
-    }
-  } else {
-    commit({
-      sosRequest: {
-        ...updatedReq,
-        status: "searching",
-      },
-    });
+    if (!latest) return;
+    finalReq = {
+      ...latest,
+      area: resolved.area,
+      address: resolved.address,
+      lat: resolved.lat,
+      lng: resolved.lng,
+      gpsShared: true,
+      status: "searching",
+    };
   }
+  commit({ sosRequest: finalReq });
+
+  if (shouldUseLiveSos()) {
+    try {
+      await dispatchToLiveServer(finalReq);
+      return;
+    } catch (err) {
+      if (err instanceof ApiClientError && err.code === "network-error" && !isEffectivelyOnline()) {
+        const queuedList = enqueueOfflineSOS({ ...finalReq, status: "queued_offline" });
+        commit({
+          sosRequest: { ...finalReq, status: "queued_offline" },
+          queuedOfflineCount: queuedList.length,
+          staleQueuedSos: false,
+        });
+        return;
+      }
+      // Graceful fallback to local demo simulation if server unreachable
+    }
+  }
+
   startSOSSearch();
 }
 
@@ -347,8 +509,8 @@ export async function flushOfflineSOSQueue(forceIfStale = false) {
     status: "submitted",
     createdAt: Date.now(),
     area: head.area,
-    lat: head.approxLat ?? state.sosRequest?.lat,
-    lng: head.approxLng ?? state.sosRequest?.lng,
+    lat: head.approxLat ?? state.sosRequest?.lat ?? DEMO_ADDIS_AREAS[0].lat,
+    lng: head.approxLng ?? state.sosRequest?.lng ?? DEMO_ADDIS_AREAS[0].lng,
     gpsShared: head.gpsShared,
     checkInStatus: "pending",
     triggerSource: head.triggerSource,
@@ -358,6 +520,15 @@ export async function flushOfflineSOSQueue(forceIfStale = false) {
     queuedOfflineCount: 0,
     staleQueuedSos: false,
   });
+
+  if (shouldUseLiveSos()) {
+    try {
+      await dispatchToLiveServer(nextReq);
+      return;
+    } catch {
+      // Fallback to local demo timer below
+    }
+  }
 
   submitTimer = window.setTimeout(() => {
     const latest = getActiveSos(nextReq.id);
@@ -445,14 +616,18 @@ export async function dispatchSOSNow() {
 }
 
 export function cancelSOS() {
+  const current = state.sosRequest;
   clearSOSTimers();
   clearOfflineSOSQueue();
-  if (!state.sosRequest) {
+  if (!current) {
     commit({ queuedOfflineCount: 0, staleQueuedSos: false });
     return;
   }
+  if (current.isLiveServer && shouldUseLiveSos()) {
+    void cancelLiveSOSRequest(current.id).catch(() => {});
+  }
   commit({
-    sosRequest: { ...state.sosRequest, status: "cancelled" },
+    sosRequest: { ...current, status: "cancelled" },
     queuedOfflineCount: 0,
     staleQueuedSos: false,
   });
@@ -465,16 +640,41 @@ export function resetSOS() {
 }
 
 export function completeSOS(checkInStatus: "confirmed_safe" | "silent_protected" = "confirmed_safe") {
+  const current = state.sosRequest;
   clearSOSTimers();
-  if (!state.sosRequest) return;
+  if (!current) return;
+  if (current.isLiveServer && shouldUseLiveSos()) {
+    void completeLiveSOSRequest(current.id).catch(() => {});
+  }
   commit({
     sosRequest: {
-      ...state.sosRequest,
+      ...current,
       status: "completed",
       completedAt: Date.now(),
       checkInStatus,
     },
   });
+}
+
+export async function reportSOSHelper(reason: string): Promise<{ ok: boolean; error?: string }> {
+  const current = state.sosRequest;
+  const helperId = current?.workerId || current?.offeredHelperId;
+  if (!current || !helperId) {
+    return { ok: false, error: "No helper assigned to this request yet." };
+  }
+  if (current.isLiveServer && shouldUseLiveSos()) {
+    await submitHelperReport(current.id, helperId, reason);
+  }
+  const existing = current.reportedHelperIds || [];
+  if (!existing.includes(helperId)) {
+    commit({
+      sosRequest: {
+        ...current,
+        reportedHelperIds: [...existing, helperId],
+      },
+    });
+  }
+  return { ok: true };
 }
 
 /* --- Actions --- */

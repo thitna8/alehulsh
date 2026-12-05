@@ -112,16 +112,23 @@ export interface SOSRequest {
   status: SOSStatus;
   createdAt: number;
   offerSentAt?: number;
+  offerExpiresAt?: number;
   acceptedAt?: number;
   arrivedAt?: number;
   completedAt?: number;
+  workerId?: string;
+  offeredHelperId?: string;
   workerName?: string;
   workerEta?: number;
+  distanceKm?: number;
   area: string;
   address?: string;
   lat?: number;
   lng?: number;
   gpsShared?: boolean;
+  fallbackTriggered?: boolean;
+  isLiveServer?: boolean;
+  reportedHelperIds?: string[];
   checkInStatus?: "pending" | "confirmed_safe" | "silent_protected";
   triggerSource?: "manual" | "voice" | "shortcut";
 }

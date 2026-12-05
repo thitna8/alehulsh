@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Phone, X, RotateCcw, ShieldCheck, CheckCircle2, MapPin, Lock, Users, WifiOff } from "lucide-react";
+import { Phone, X, RotateCcw, ShieldCheck, CheckCircle2, MapPin, Lock, Users, WifiOff, Flag } from "lucide-react";
 import { EMERGENCY_PHONE, OFFER_WINDOW_MS, SEARCH_TIMEOUT_MS, VOICE_COUNTDOWN_MS } from "../../constants";
 import {
   cancelSOS,
@@ -9,6 +9,7 @@ import {
   dismissQueuedSOS,
   dispatchSOSNow,
   flushOfflineSOSQueue,
+  reportSOSHelper,
   resetSOS,
   setScreen,
   triggerSOS,
@@ -43,6 +44,10 @@ export default function SOSScreen() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [manualArea, setManualArea] = useState("");
   const [showManualInput, setShowManualInput] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [reportSubmitting, setReportSubmitting] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -69,9 +74,33 @@ export default function SOSScreen() {
 
   const countdownRemainingMs = Math.max(0, VOICE_COUNTDOWN_MS - (nowMs - sosRequest.createdAt));
   const searchRemainingMs = Math.max(0, SEARCH_TIMEOUT_MS - (nowMs - sosRequest.createdAt));
-  const offerRemainingMs = sosRequest.offerSentAt
+  const offerRemainingMs = sosRequest.offerExpiresAt
+    ? Math.max(0, sosRequest.offerExpiresAt - nowMs)
+    : sosRequest.offerSentAt
     ? Math.max(0, OFFER_WINDOW_MS - (nowMs - sosRequest.offerSentAt))
     : OFFER_WINDOW_MS;
+
+  const activeHelperId = sosRequest.workerId || sosRequest.offeredHelperId;
+  const alreadyReported = Boolean(activeHelperId && sosRequest.reportedHelperIds?.includes(activeHelperId));
+
+  const submitReport = async () => {
+    if (!reportReason.trim()) return;
+    setReportError("");
+    setReportSubmitting(true);
+    try {
+      const res = await reportSOSHelper(reportReason.trim());
+      if (!res.ok) {
+        setReportError(res.error || "Could not submit report.");
+      } else {
+        setReportReason("");
+        setReportOpen(false);
+      }
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : "Could not submit report.");
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
 
   const preciseMap = status === "accepted" || status === "arriving" || status === "completed";
   const canCancelAtStage =
@@ -88,9 +117,14 @@ export default function SOSScreen() {
       <AppHeader title="Emergency SOS" subtitle={`Request ${sosRequest.id}`} />
 
       <div className="flex flex-col gap-4 px-4 py-5 sm:px-5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h1 className="font-display text-[18px] font-bold text-[#102A43]">SOS Emergency Flow</h1>
-          <StatusBadge status={status} />
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-md bg-[#EAF2FB] px-2 py-0.5 text-[11px] font-semibold text-[#17365D]">
+              {sosRequest.isLiveServer ? "Live SSE" : "Demo"}
+            </span>
+            <StatusBadge status={status} />
+          </div>
         </div>
 
         {/* STEP 1A: Explicit Location Permission / Consent Prompt */}
@@ -342,17 +376,27 @@ export default function SOSScreen() {
           </>
         )}
 
-        {/* Stage 3: Worker Accepted */}
+        {/* Stage 3: Worker Accepted (+ calm completion option when live) */}
         {status === "accepted" && (
-          <Card className="flex items-center gap-3 border-[#239B68]/40">
-            <Avatar name={sosRequest.workerName || "Worker"} size={44} />
-            <div className="min-w-0 flex-1">
-              <p className="text-[15px] font-semibold text-[#102A43]">{sosRequest.workerName}</p>
-              <p className="text-[12px] text-[#486581]">
-                Verified Assistance Worker · ETA ~{sosRequest.workerEta} min
-              </p>
+          <Card className="space-y-3 border-[#239B68]/40">
+            <div className="flex items-center gap-3">
+              <Avatar name={sosRequest.workerName || "Worker"} size={44} />
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-semibold text-[#102A43]">{sosRequest.workerName}</p>
+                <p className="text-[12px] text-[#486581]">
+                  Verified Assistance Worker · ETA ~{sosRequest.workerEta ?? 5} min
+                </p>
+              </div>
+              <StatusBadge status="accepted" label="Accepted" />
             </div>
-            <StatusBadge status="accepted" label="Accepted" />
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button variant="secondary" full onClick={() => completeSOS("confirmed_safe")}>
+                <CheckCircle2 className="h-4 w-4" /> Complete (I Am Safe)
+              </Button>
+              <Button variant="outline" full onClick={() => completeSOS("silent_protected")}>
+                Complete Silently
+              </Button>
+            </div>
           </Card>
         )}
 
@@ -453,6 +497,53 @@ export default function SOSScreen() {
               <strong>Rule #8 Protection:</strong> Whether you tap "I Am Safe" or remain silent, you are never penalized and worker/support claims are never auto-rejected due to user silence.
             </p>
             <Button full onClick={resetSOS}>Back to Home</Button>
+          </Card>
+        )}
+
+        {/* Post-SOS Helper Report (POST /api/reports) */}
+        {activeHelperId && (status === "accepted" || status === "arriving" || status === "completed" || status === "cancelled") && (
+          <Card className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-[13px] font-semibold text-[#102A43]">
+                <Flag className="h-4 w-4 text-[#B45309]" /> Safety Concern About Helper?
+              </p>
+              {alreadyReported ? (
+                <span className="rounded-md bg-[#E6F4F1] px-2.5 py-1 text-[11px] font-semibold text-[#1E7F74]">
+                  Report Submitted
+                </span>
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="!min-h-[34px] !px-2.5 !text-[12px]"
+                  onClick={() => setReportOpen(!reportOpen)}
+                >
+                  {reportOpen ? "Close" : "Report Helper"}
+                </Button>
+              )}
+            </div>
+
+            {reportOpen && !alreadyReported && (
+              <div className="space-y-2.5 border-t border-[#E4E7EC] pt-2.5">
+                <Input
+                  label="Reason for report"
+                  value={reportReason}
+                  onChange={(e) => {
+                    setReportReason(e.target.value);
+                    setReportError("");
+                  }}
+                  placeholder="Describe what happened safely"
+                  error={reportError}
+                />
+                <Button
+                  variant="outline"
+                  full
+                  disabled={reportSubmitting || !reportReason.trim()}
+                  onClick={() => void submitReport()}
+                >
+                  {reportSubmitting ? "Submitting…" : "Submit Helper Report"}
+                </Button>
+              </div>
+            )}
           </Card>
         )}
 
