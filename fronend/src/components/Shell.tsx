@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ChevronDown, ShieldCheck, Download } from "lucide-react";
+import { ChevronDown, ShieldCheck, Download, RefreshCw } from "lucide-react";
 import { BRAND } from "../constants";
 import { usePWAInstall } from "../hooks/usePWAInstall";
+import { useServiceWorkerUpdate } from "../hooks/useServiceWorkerUpdate";
 import { setQuickExit, setRole, useAppState } from "../lib/store";
 import type { Role } from "../types";
 import BottomNavigation from "./BottomNavigation";
@@ -121,6 +122,30 @@ function DesktopEvaluatorPanel() {
   );
 }
 
+/* --- Non-intrusive Update Banner (never shown mid-SOS) --- */
+function UpdateAvailableBanner() {
+  const { updateAvailable, applyUpdate } = useServiceWorkerUpdate();
+  const { sosRequest } = useAppState();
+  const sosActive =
+    Boolean(sosRequest) &&
+    !["idle", "completed", "cancelled", "none_available"].includes(sosRequest!.status);
+
+  if (!updateAvailable || sosActive) return null;
+
+  return (
+    <div className="flex items-center justify-between gap-2 border-b border-[#D9E2EC] bg-[#EAF2FB] px-4 py-2 text-[12px] text-[#102A43]">
+      <span className="font-medium">Update available — offline cache ready</span>
+      <button
+        type="button"
+        onClick={applyUpdate}
+        className="inline-flex items-center gap-1 rounded-lg bg-[#102A43] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#17365D]"
+      >
+        <RefreshCw className="h-3 w-3" /> Refresh
+      </button>
+    </div>
+  );
+}
+
 /* --- Responsive Daily-Use Shell --- */
 export default function Shell({ children }: { children: ReactNode }) {
   const { role, quickExit, onboarded } = useAppState();
@@ -139,6 +164,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           <QuickExitDecoy fullBleed />
         ) : (
           <>
+            <UpdateAvailableBanner />
             <div className="flex-1">{children}</div>
             {showBottomNav && <BottomNavigation />}
           </>
@@ -193,6 +219,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                 </div>
               ) : (
                 <div className="mx-auto flex min-h-[720px] max-h-[840px] w-full max-w-[420px] flex-col overflow-hidden rounded-[28px] border border-[#D9E2EC] bg-[#F8F9FA] shadow-xl">
+                  <UpdateAvailableBanner />
                   <div className="flex-1 overflow-y-auto">{children}</div>
                   {showBottomNav && <BottomNavigation />}
                 </div>

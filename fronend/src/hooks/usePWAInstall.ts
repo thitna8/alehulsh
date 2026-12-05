@@ -5,6 +5,9 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+const DISMISS_KEY = "alehulish:installDismissedAt";
+const DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
 function detectStandalone(): boolean {
   if (typeof window === "undefined") return false;
   const mq = window.matchMedia?.("(display-mode: standalone)").matches;
@@ -17,11 +20,36 @@ function detectMobileViewport(): boolean {
   return window.innerWidth < 768;
 }
 
+function detectIOSSafari(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isIOS =
+    /iphone|ipad|ipod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isSafari = /safari/i.test(ua) && !/crios|fxios|edgios|opios|chrome|android/i.test(ua);
+  return isIOS && isSafari;
+}
+
+function isWithinDismissCooldown(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    const raw = window.localStorage.getItem(DISMISS_KEY);
+    if (!raw) return false;
+    const dismissedAt = Number(raw);
+    if (!Number.isFinite(dismissedAt)) return false;
+    return Date.now() - dismissedAt < DISMISS_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState<boolean>(detectStandalone);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(detectMobileViewport);
+  const [isIOSSafari] = useState<boolean>(detectIOSSafari);
   const [installed, setInstalled] = useState<boolean>(false);
+  const [dismissed, setDismissed] = useState<boolean>(isWithinDismissCooldown);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -61,11 +89,29 @@ export function usePWAInstall() {
     return false;
   }, [deferredPrompt]);
 
+  const dismissInstallBanner = useCallback(() => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(DISMISS_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const canInstallRaw = Boolean(deferredPrompt) && !isStandalone && !installed;
+  const canShowIOSGuideRaw = isIOSSafari && !isStandalone && !installed;
+
   return {
-    canInstall: Boolean(deferredPrompt) && !isStandalone && !installed,
+    canInstall: canInstallRaw && !dismissed,
+    canInstallRaw,
+    canShowIOSGuide: canShowIOSGuideRaw && !dismissed,
+    canShowIOSGuideRaw,
+    isIOSSafari,
     isStandalone,
     isMobileViewport,
     isFullBleedMobile: isStandalone || isMobileViewport,
+    isDismissed: dismissed,
     promptInstall,
+    dismissInstallBanner,
   };
 }

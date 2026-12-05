@@ -2,14 +2,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App.tsx";
+import { registerServiceWorker } from "./services/swClient";
 
-if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      // Service worker registration failed or blocked in non-secure context
-    });
-  });
-}
+registerServiceWorker();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

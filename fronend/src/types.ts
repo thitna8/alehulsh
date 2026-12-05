@@ -26,6 +26,7 @@ export type SOSStatus =
   | "idle"
   | "consent"
   | "countdown"
+  | "queued_offline"
   | "submitted"
   | "searching"
   | "worker_found"
@@ -216,6 +217,9 @@ export interface AppState {
   locked: boolean;
   hasPin: boolean;
   sosRequest: SOSRequest | null;
+  queuedOfflineCount: number;
+  staleQueuedSos: boolean;
+  isBrowserOnline: boolean;
   workerQueue: WorkerRequest[];
   workerPayouts: WorkerPayout[];
   workerAvailable: boolean;

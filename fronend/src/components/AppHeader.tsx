@@ -3,7 +3,7 @@ import { Lock, LogOut, Mic, WifiOff, Globe } from "lucide-react";
 import { BRAND } from "../constants";
 import { getLabels } from "../data/i18n";
 import { lockApp, setLanguage, setQuickExit, setupAppPin, useAppState } from "../lib/store";
-import { BrandMark, Button, ConfirmDialog, Input } from "./kit";
+import { BrandMark, ConfirmDialog, Input } from "./kit";
 
 interface AppHeaderProps {
   title?: string;

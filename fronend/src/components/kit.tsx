@@ -76,6 +76,7 @@ const STATUS_COLOR: Record<string, string> = {
   resolved: "bg-[#E7F6EE] text-[#1B7A52]",
   Reserved: "bg-[#E6F4F1] text-[#1E7F74]",
   pending: "bg-[#FBF3DF] text-[#B45309]",
+  queued_offline: "bg-[#FBF3DF] text-[#B45309]",
   second_review: "bg-[#FBF3DF] text-[#B45309]",
   warning: "bg-[#FBF3DF] text-[#B45309]",
   flagged: "bg-[#FDECEC] text-[#B42318]",

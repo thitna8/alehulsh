@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Phone, X, RotateCcw, ShieldCheck, CheckCircle2, MapPin, Lock, Users } from "lucide-react";
+import { Phone, X, RotateCcw, ShieldCheck, CheckCircle2, MapPin, Lock, Users, WifiOff } from "lucide-react";
 import { EMERGENCY_PHONE, OFFER_WINDOW_MS, SEARCH_TIMEOUT_MS, VOICE_COUNTDOWN_MS } from "../../constants";
 import {
   cancelSOS,
   completeSOS,
   confirmSOSConsent,
+  dismissQueuedSOS,
   dispatchSOSNow,
+  flushOfflineSOSQueue,
   resetSOS,
   setScreen,
   triggerSOS,
@@ -36,7 +38,7 @@ function stageIndex(status: string): number {
 }
 
 export default function SOSScreen() {
-  const { sosRequest, contacts, settings } = useAppState();
+  const { sosRequest, contacts, settings, staleQueuedSos, isBrowserOnline } = useAppState();
   const reduce = useReducedMotion();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [manualArea, setManualArea] = useState("");
@@ -183,8 +185,79 @@ export default function SOSScreen() {
           </Card>
         )}
 
+        {/* STEP 1C: Offline SOS Queued Banner + Immediate 991 & Trusted Contacts */}
+        {status === "queued_offline" && (
+          <Card className="space-y-3 border-[#F0D9A8] bg-[#FBF3DF]/80">
+            <div className="flex items-start gap-2.5">
+              <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]" />
+              <div>
+                <h2 className="font-display text-[15px] font-bold text-[#102A43]">
+                  {staleQueuedSos
+                    ? "Connection Restored — Confirm Queued SOS"
+                    : "SOS Queued Offline — Ready to Sync"}
+                </h2>
+                <p className="mt-1 text-[13px] leading-relaxed text-[#486581]">
+                  {staleQueuedSos
+                    ? "Your queued SOS is older than 15 minutes. Confirm below if you still want to send it now, or dismiss it."
+                    : `Saved locally (${sosRequest.area}). It will sync automatically when connectivity returns${
+                        settings.offline || !isBrowserOnline ? " (currently offline)" : ""
+                      }. Do not wait if you are in danger — call 991 or a trusted contact right now.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-2">
+              {staleQueuedSos && (
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="emergency" full onClick={() => void flushOfflineSOSQueue(true)}>
+                    Send Queued SOS Now
+                  </Button>
+                  <Button variant="outline" full onClick={dismissQueuedSOS}>
+                    Dismiss Stale SOS
+                  </Button>
+                </div>
+              )}
+
+              <a
+                href={`tel:${EMERGENCY_PHONE}`}
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#D92D20] px-5 text-[15px] font-semibold text-white hover:bg-[#B42318]"
+              >
+                <Phone className="h-4 w-4" /> Call Emergency Services ({EMERGENCY_PHONE})
+              </a>
+
+              {contacts.length > 0 ? (
+                <div className="space-y-1.5 rounded-xl border border-[#D9E2EC] bg-white p-3">
+                  <p className="flex items-center gap-1.5 text-[12px] font-semibold text-[#102A43]">
+                    <Users className="h-3.5 w-3.5 text-[#1E7F74]" /> Call Saved Trusted Contacts
+                  </p>
+                  {contacts.map((c) => (
+                    <a
+                      key={c.id}
+                      href={`tel:${c.phone.replace(/\s+/g, "")}`}
+                      className="flex items-center justify-between rounded-lg bg-[#F8F9FA] px-3 py-2 text-[13px] font-semibold text-[#102A43] hover:bg-[#EAF2FB]"
+                    >
+                      <span>{c.name}</span>
+                      <span className="inline-flex items-center gap-1 text-[#1E7F74]">
+                        <Phone className="h-3.5 w-3.5" /> {c.phone}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <Button variant="outline" full onClick={() => setScreen("contacts")}>
+                  <Users className="h-4 w-4" /> Open Trusted Contacts
+                </Button>
+              )}
+
+              <Button variant="outline" full onClick={() => setCancelOpen(true)}>
+                <X className="h-4 w-4" /> Cancel Queued Request
+              </Button>
+            </div>
+          </Card>
+        )}
+
         {/* STEP 2: 5 Clear Status Stages */}
-        {status !== "consent" && status !== "countdown" && (
+        {status !== "consent" && status !== "countdown" && status !== "queued_offline" && (
           <>
             {status === "searching" && (
               <div className="flex justify-center py-2">

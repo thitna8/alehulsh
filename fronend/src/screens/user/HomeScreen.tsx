@@ -8,24 +8,42 @@ import {
   MapPin,
   ChevronLeft,
   ChevronRight,
-  Download,
   Lightbulb,
 } from "lucide-react";
+import { EMERGENCY_PHONE } from "../../constants";
 import { SAFETY_TIPS } from "../../data/content";
 import { getLabels } from "../../data/i18n";
-import { usePWAInstall } from "../../hooks/usePWAInstall";
-import { setScreen, triggerSOS, useAppState } from "../../lib/store";
+import {
+  dismissQueuedSOS,
+  flushOfflineSOSQueue,
+  setScreen,
+  triggerSOS,
+  useAppState,
+} from "../../lib/store";
 import { getSimulatedNearbyAvailability } from "../../services/requests";
 import AppHeader from "../../components/AppHeader";
+import InstallPWABanner from "../../components/InstallPWABanner";
 import { Avatar, Button, Card, OfflineBanner, SectionTitle } from "../../components/kit";
 import SOSButton from "../../components/SOSButton";
 import { SimulatedBadge } from "../../components/StatusBadge";
 import VoiceGuardCard from "../../components/VoiceGuardCard";
 
 export default function HomeScreen() {
-  const { profile, settings, contacts, language } = useAppState();
+  const {
+    profile,
+    settings,
+    contacts,
+    language,
+    sosRequest,
+    queuedOfflineCount,
+    staleQueuedSos,
+    isBrowserOnline,
+  } = useAppState();
   const { canInstall, promptInstall } = usePWAInstall();
   const [tipIndex, setTipIndex] = useState(0);
+
+  const isOfflineNow = settings.offline || !isBrowserOnline;
+  const hasQueuedOfflineSos = sosRequest?.status === "queued_offline" || queuedOfflineCount > 0;
 
   const labels = getLabels(language);
   const firstName = profile?.name?.split(" ")[0] || "friend";
@@ -60,12 +78,60 @@ export default function HomeScreen() {
           )}
         </div>
 
-        {settings.offline && <OfflineBanner />}
+        {isOfflineNow && <OfflineBanner />}
+
+        {hasQueuedOfflineSos && (
+          <Card className="space-y-2.5 border-[#F0D9A8] bg-[#FBF3DF]">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[14px] font-bold text-[#102A43]">
+                {staleQueuedSos ? "Queued SOS Ready (Older Request)" : "Offline SOS Queued"}
+              </p>
+              <button
+                type="button"
+                onClick={() => setScreen("request-status")}
+                className="text-[12px] font-semibold text-[#102A43] underline underline-offset-2"
+              >
+                View Status
+              </button>
+            </div>
+            <p className="text-[12px] leading-relaxed text-[#486581]">
+              {staleQueuedSos
+                ? "You are back online. Confirm whether to dispatch your queued SOS now or dismiss it."
+                : "Saved locally on this device and registered for automatic sync when connection returns. For urgent help now, call 991 or a trusted contact."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={`tel:${EMERGENCY_PHONE}`}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#D92D20] px-3.5 text-[12px] font-semibold text-white hover:bg-[#B42318]"
+              >
+                <Phone className="h-3.5 w-3.5" /> Call {EMERGENCY_PHONE}
+              </a>
+              {staleQueuedSos && (
+                <>
+                  <Button
+                    variant="secondary"
+                    className="!min-h-[38px] !px-3 !text-[12px]"
+                    onClick={() => void flushOfflineSOSQueue(true)}
+                  >
+                    Send Now
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="!min-h-[38px] !px-3 !text-[12px]"
+                    onClick={dismissQueuedSOS}
+                  >
+                    Dismiss
+                  </Button>
+                </>
+              )}
+            </div>
+          </Card>
+        )}
 
         {/* Prominent SOS Button with explicit "Always Free" label */}
         <SOSButton
           onTrigger={() => void triggerSOS("manual")}
-          offline={settings.offline}
+          offline={isOfflineNow}
           label={labels.sendSosBtn}
           freeLabel={labels.sosFreeLabel}
         />
@@ -203,6 +269,9 @@ export default function HomeScreen() {
             </Card>
           </div>
         </section>
+
+        {/* Non-intrusive PWA Install Banner (never pushes SOS down) */}
+        <InstallPWABanner />
       </div>
     </div>
   );

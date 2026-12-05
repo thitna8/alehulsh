@@ -28,6 +28,7 @@ import { evaluateEligibility } from "../../services/payments";
 import { VOICE_LANGUAGE_LABELS } from "../../services/voiceTrigger";
 import type { PlanType, Role, VoiceLanguage } from "../../types";
 import AppHeader from "../../components/AppHeader";
+import InstallPWABanner from "../../components/InstallPWABanner";
 import { Button, Card, ConfirmDialog, Input, SectionTitle, StatusPill } from "../../components/kit";
 import { SimulatedBadge } from "../../components/StatusBadge";
 
@@ -271,6 +272,7 @@ export default function AccountScreen() {
           <p className="rounded-xl border border-[#D9E2EC] bg-[#EAF2FB]/60 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#486581]">
             {DISCREET_PWA_ICON_LIMITATION}
           </p>
+          <InstallPWABanner variant="account" />
           <Toggle
             label="Keep screen awake in Voice Guard"
             description="Uses Wake Lock API during active commute mode"

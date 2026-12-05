@@ -38,7 +38,13 @@ import {
   setStoredLocationConsent,
   unlockWithPin,
 } from "../services/discretion";
-import { resolveCurrentLocation } from "../services/requests";
+import {
+  clearOfflineSOSQueue,
+  enqueueOfflineSOS,
+  loadOfflineSOSQueue,
+  resolveCurrentLocation,
+  STALE_SOS_THRESHOLD_MS,
+} from "../services/requests";
 import { readJSON, storage, writeJSON } from "../services/storage";
 
 const KEYS = {
@@ -91,6 +97,9 @@ const DEFAULT_STATE: AppState = {
   locked: false,
   hasPin: false,
   sosRequest: null,
+  queuedOfflineCount: 0,
+  staleQueuedSos: false,
+  isBrowserOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
   workerQueue: INITIAL_WORKER_QUEUE,
   workerPayouts: INITIAL_WORKER_PAYOUTS,
   workerAvailable: true,
@@ -119,6 +128,9 @@ function loadState(): AppState {
     locked: isAppLocked(),
     hasPin: hasAppPin(),
     sosRequest: readJSON(KEYS.sos, null),
+    queuedOfflineCount: loadOfflineSOSQueue().length,
+    staleQueuedSos: false,
+    isBrowserOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
     lessons: readJSON(KEYS.lessons, { completedIds: [] }),
     coachMessages: readJSON(KEYS.coach, []),
     onboarded: readJSON(KEYS.onboarded, false),
@@ -246,16 +258,37 @@ function getActiveSos(reqId: string): SOSRequest | null {
   return req;
 }
 
+function isEffectivelyOnline(): boolean {
+  const browserOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+  return browserOnline && !state.settings.offline;
+}
+
 async function beginStage1Search(reqId: string, useGps: boolean, manualArea?: string) {
   const active = getActiveSos(reqId);
   if (!active) return;
+
+  const updatedReq: SOSRequest = {
+    ...active,
+    createdAt: Date.now(),
+    gpsShared: useGps,
+    area: manualArea?.trim() || active.area,
+  };
+
+  // Offline SOS Queueing (Rule #1 & #2: never block SOS when offline)
+  if (!isEffectivelyOnline()) {
+    const queuedList = enqueueOfflineSOS({ ...updatedReq, status: "queued_offline" });
+    commit({
+      sosRequest: { ...updatedReq, status: "queued_offline" },
+      queuedOfflineCount: queuedList.length,
+      staleQueuedSos: false,
+    });
+    return;
+  }
+
   commit({
     sosRequest: {
-      ...active,
-      status: "searching",
-      createdAt: Date.now(),
-      gpsShared: useGps,
-      area: manualArea?.trim() || active.area,
+      ...updatedReq,
+      status: "submitted",
     },
   });
 
@@ -271,13 +304,76 @@ async function beginStage1Search(reqId: string, useGps: boolean, manualArea?: st
           lat: resolved.lat,
           lng: resolved.lng,
           gpsShared: true,
+          status: "searching",
         },
       });
     } else {
       return;
     }
+  } else {
+    commit({
+      sosRequest: {
+        ...updatedReq,
+        status: "searching",
+      },
+    });
   }
   startSOSSearch();
+}
+
+export async function flushOfflineSOSQueue(forceIfStale = false) {
+  if (!isEffectivelyOnline()) return;
+  const queue = loadOfflineSOSQueue();
+  if (queue.length === 0) {
+    if (state.queuedOfflineCount !== 0 || state.staleQueuedSos) {
+      commit({ queuedOfflineCount: 0, staleQueuedSos: false });
+    }
+    return;
+  }
+
+  const head = queue[0];
+  const isStale = Date.now() - head.createdAt >= STALE_SOS_THRESHOLD_MS;
+  if (isStale && !forceIfStale) {
+    commit({ queuedOfflineCount: queue.length, staleQueuedSos: true });
+    return;
+  }
+
+  clearOfflineSOSQueue();
+  const nextReq: SOSRequest = {
+    id: head.id,
+    status: "submitted",
+    createdAt: Date.now(),
+    area: head.area,
+    lat: head.approxLat ?? state.sosRequest?.lat,
+    lng: head.approxLng ?? state.sosRequest?.lng,
+    gpsShared: head.gpsShared,
+    checkInStatus: "pending",
+    triggerSource: head.triggerSource,
+  };
+  commit({
+    sosRequest: nextReq,
+    queuedOfflineCount: 0,
+    staleQueuedSos: false,
+  });
+
+  submitTimer = window.setTimeout(() => {
+    const latest = getActiveSos(nextReq.id);
+    if (!latest) return;
+    commit({ sosRequest: { ...latest, status: "searching" } });
+    startSOSSearch();
+  }, 1000);
+}
+
+export function dismissQueuedSOS() {
+  clearOfflineSOSQueue();
+  commit({
+    queuedOfflineCount: 0,
+    staleQueuedSos: false,
+    sosRequest:
+      state.sosRequest?.status === "queued_offline"
+        ? { ...state.sosRequest, status: "cancelled" }
+        : state.sosRequest,
+  });
 }
 
 export async function triggerSOS(source: "manual" | "voice" | "shortcut" = "manual") {
@@ -347,13 +443,22 @@ export async function dispatchSOSNow() {
 
 export function cancelSOS() {
   clearSOSTimers();
-  if (!state.sosRequest) return;
-  commit({ sosRequest: { ...state.sosRequest, status: "cancelled" } });
+  clearOfflineSOSQueue();
+  if (!state.sosRequest) {
+    commit({ queuedOfflineCount: 0, staleQueuedSos: false });
+    return;
+  }
+  commit({
+    sosRequest: { ...state.sosRequest, status: "cancelled" },
+    queuedOfflineCount: 0,
+    staleQueuedSos: false,
+  });
 }
 
 export function resetSOS() {
   clearSOSTimers();
-  commit({ sosRequest: null, screen: "home" });
+  clearOfflineSOSQueue();
+  commit({ sosRequest: null, queuedOfflineCount: 0, staleQueuedSos: false, screen: "home" });
 }
 
 export function completeSOS(checkInStatus: "confirmed_safe" | "silent_protected" = "confirmed_safe") {
@@ -486,6 +591,9 @@ export function setSettings(patch: Partial<AppState["settings"]>) {
     setNeutralNotificationsPref(patch.neutralNotifications);
   }
   commit({ settings: { ...state.settings, ...patch } });
+  if (patch.offline === false) {
+    void flushOfflineSOSQueue();
+  }
 }
 
 export function subscribePlan(plan: PlanType) {
@@ -677,15 +785,17 @@ export function verifyAssistanceReview(
   });
 }
 
-/* --- Deep links (?action=sos | voice | voice-sos | support, ?screen=support) --- */
-export function handleDeepLinkAction() {
-  if (typeof window === "undefined") return;
-  const params = new URLSearchParams(window.location.search);
+function applyRouteSearchParams(searchStr: string) {
+  const params = new URLSearchParams(searchStr);
+  const roleParam = params.get("role");
   const action = params.get("action");
   const screenParam = params.get("screen");
-  if (!action && !screenParam) return;
+  if (!roleParam && !action && !screenParam) return;
 
-  window.history.replaceState({}, "", window.location.pathname);
+  if (roleParam === "worker" && action === "incoming") {
+    commit({ role: "worker", workerTab: "incoming" });
+    return;
+  }
 
   if (action === "sos") {
     void triggerSOS("shortcut");
@@ -693,10 +803,21 @@ export function handleDeepLinkAction() {
     commit({ role: "user", onboarded: true, screen: "home", voiceGuard: { ...state.voiceGuard, armed: true } });
   } else if (action === "support" || screenParam === "support") {
     commit({ role: "user", onboarded: true, screen: "support" });
+  } else if (screenParam === "learn" || action === "learn") {
+    commit({ role: "user", onboarded: true, screen: "learn" });
   }
 }
 
-/* --- Cross-tab sync --- */
+/* --- Deep links (?action=sos | voice | voice-sos | support, ?screen=support, ?role=worker&action=incoming) --- */
+export function handleDeepLinkAction() {
+  if (typeof window === "undefined") return;
+  if (!window.location.search) return;
+  const search = window.location.search;
+  window.history.replaceState({}, "", window.location.pathname);
+  applyRouteSearchParams(search);
+}
+
+/* --- Cross-tab, Online/Offline & Service Worker Sync --- */
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
     if (e.key && Object.values(KEYS).includes(e.key)) {
@@ -704,6 +825,38 @@ if (typeof window !== "undefined") {
       notify();
     }
   });
+
+  window.addEventListener("online", () => {
+    commit({ isBrowserOnline: true });
+    void flushOfflineSOSQueue();
+  });
+
+  window.addEventListener("offline", () => {
+    commit({ isBrowserOnline: false });
+  });
+
+  const handleSWEvent = (data: { type?: string; url?: string } | null) => {
+    if (!data) return;
+    if (data.type === "SOS_SYNC_FLUSH") {
+      void flushOfflineSOSQueue();
+    } else if (data.type === "NOTIFICATION_NAVIGATE" && data.url) {
+      const idx = data.url.indexOf("?");
+      if (idx !== -1) applyRouteSearchParams(data.url.slice(idx));
+    }
+  };
+
+  if ("BroadcastChannel" in window) {
+    try {
+      const bc = new BroadcastChannel("alehulish-sw");
+      bc.onmessage = (e) => handleSWEvent(e.data);
+    } catch {
+      // Ignore
+    }
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (e) => handleSWEvent(e.data));
+  }
 }
 
 const subscribe = (l: () => void) => {
