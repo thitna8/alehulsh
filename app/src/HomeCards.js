@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { useLang } from './lang';
+
 const KEY = 'alehulish.contacts';
 
 function Tile({ icon, title, text, onPress, warn }) {
@@ -16,6 +18,7 @@ function Tile({ icon, title, text, onPress, warn }) {
 
 export default function HomeCards({ onContacts, onLessons, onSupport }) {
   const [contacts, setContacts] = useState(null);
+  const { t } = useLang();
 
   useEffect(() => {
     AsyncStorage.getItem(KEY)
@@ -24,16 +27,16 @@ export default function HomeCards({ onContacts, onLessons, onSupport }) {
   }, []);
 
   const none = contacts && contacts.length === 0;
-  const summary = !contacts ? 'Open to view your contacts.'
-    : none ? 'Add someone you trust before you need help.'
+  const summary = !contacts ? t('Open to view your contacts.')
+    : none ? t('Add someone you trust before you need help.')
     : contacts.map((c) => c.name).join(', ');
 
   return (
     <View>
-      <Text style={s.label}>BE PREPARED</Text>
-      <Tile icon="👥" title={none ? 'No trusted contacts yet' : 'My trusted contacts'} text={summary} warn={none} onPress={onContacts} />
-      <Tile icon="📘" title="Safety lessons" text="Short guidance you can read any time." onPress={onLessons} />
-      <Tile icon="🤝" title="Understand abuse" text="Private and free. Nothing here alerts anyone." onPress={onSupport} />
+      <Text style={s.label}>{t('BE PREPARED')}</Text>
+      <Tile icon="👥" title={t(none ? 'No trusted contacts yet' : 'My trusted contacts')} text={summary} warn={none} onPress={onContacts} />
+      <Tile icon="📘" title={t('Safety lessons')} text={t('Short guidance you can read any time.')} onPress={onLessons} />
+      <Tile icon="🤝" title={t('Understand abuse')} text={t('Private and free. Nothing here alerts anyone.')} onPress={onSupport} />
     </View>
   );
 }

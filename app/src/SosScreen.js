@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, Pressable, Animated, StyleSheet } from 'react-native';
+import { useLang } from './lang';
 
 function Pulse({ onPress }) {
+  const { t } = useLang();
   const wave = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const loop = Animated.loop(Animated.timing(wave, { toValue: 1, duration: 2200, useNativeDriver: false }));
@@ -17,7 +19,7 @@ function Pulse({ onPress }) {
       <Animated.View style={[s.wave, ring]} />
       <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="SOS" style={({ pressed }) => [s.sos, pressed && s.pressed]}>
         <Text style={s.sosText}>SOS</Text>
-        <Text style={s.sosSub}>TAP FOR HELP · እርዳታ</Text>
+        <Text style={s.sosSub}>{t('TAP FOR HELP')}</Text>
       </Pressable>
     </View>
   );
@@ -42,6 +44,7 @@ function Map() {
 }
 
 export default function SosScreen({ req, helpers, funded, contactOn, callNote, onSos, onCancel, onClose, onCall }) {
+  const { t } = useLang();
   const call = (
     <View>
       <Btn title="📞 Call for help" kind="red" onPress={onCall} />
@@ -112,10 +115,10 @@ export default function SosScreen({ req, helpers, funded, contactOn, callNote, o
   return (
     <View>
       <View style={[s.panel, s.centered]}>
-        <Label>EMERGENCY</Label>
-        <Text style={s.hero}>Help starts with one tap.</Text>
+        <Label>{t('EMERGENCY')}</Label>
+        <Text style={s.hero}>{t('Help starts with one tap.')}</Text>
         <Pulse onPress={onSos} />
-        <Text style={[s.body, s.centerText]}>Reach your trusted contacts by call, or send them your location. SOS is free.</Text>
+        <Text style={[s.body, s.centerText]}>{t('Reach your trusted contacts by call, or send them your location. SOS is free.')}</Text>
       </View>
     </View>
   );

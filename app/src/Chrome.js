@@ -1,17 +1,22 @@
 import React from 'react';
 import { View, Text, Pressable, Platform, StatusBar, StyleSheet } from 'react-native';
+import { useLang, toggleLang } from './lang';
 
 const TOP = Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 10 : Platform.OS === 'ios' ? 52 : 16;
 
 export function Header({ onExit }) {
+  const { lang, t } = useLang();
   return (
     <View style={s.header}>
       <View style={s.brandRow}>
         <View style={s.mark}><Text style={s.markText}>አ</Text></View>
-        <View style={s.flex}><Text style={s.brand}>አለሁልሽ</Text><Text style={s.tag}>I am here for you</Text></View>
+        <View style={s.flex}><Text style={s.brand}>አለሁልሽ</Text><Text style={s.tag}>{t('I am here for you')}</Text></View>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Change language" onPress={toggleLang} style={s.lang}>
+        <Text style={s.langText}>{lang === 'en' ? 'አማ' : 'EN'}</Text>
+      </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="Quick exit" onPress={onExit} style={({ pressed }) => [s.exit, pressed && s.pressed]}>
-        <Text style={s.exitText}>✕ Quick exit</Text>
+        <Text style={s.exitText}>✕ {t('Quick exit')}</Text>
       </Pressable>
     </View>
   );
@@ -43,6 +48,8 @@ const s = StyleSheet.create({
   brand: { fontSize: 19, fontWeight: 'bold', color: '#101828' },
   tag: { fontSize: 11, color: '#667085' },
   exit: { backgroundColor: '#101828', borderRadius: 20, paddingVertical: 10, paddingHorizontal: 14 },
+  lang: { borderWidth: 1, borderColor: '#D0D5DD', borderRadius: 20, paddingVertical: 8, paddingHorizontal: 12 },
+  langText: { fontWeight: 'bold', fontSize: 13, color: '#101828' },
   exitText: { color: '#FFFFFF', fontWeight: 'bold', fontSize: 13 },
   pressed: { opacity: 0.7 },
   bar: { flexDirection: 'row', backgroundColor: '#FFFFFF', paddingTop: 8, paddingBottom: Platform.OS === 'ios' ? 24 : 12, paddingHorizontal: 6, borderTopWidth: 1, borderColor: '#E4E7EC' },
