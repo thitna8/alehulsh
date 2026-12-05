@@ -2,11 +2,15 @@
   "name": "alehulish",
   "version": "1.0.0",
   "type": "module",
-  "main": "backend.js",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
-    "seed": "node seed.js",
-    "test": "node test_backend.js",
+    "start": "node server.js",
+    "dev": "node server.js",
     "local:server": "node server.js",
+    "test": "npm run test:local && npm run test:flow && npm run test:non-sos && npm run test:runthrough && npm run test:prod && npm run test:voice && npm run test:coach && npm run test:compliance && npm run test:supabase",
     "test:local": "node test_local.js",
     "test:flow": "node test_sos_flow.js",
     "test:non-sos": "node test_non_sos.js",
@@ -14,10 +18,11 @@
     "test:prod": "node test_production_engine.js",
     "test:voice": "node test_voice_ai.js",
     "test:coach": "node test_safety_coach.js",
-    "test:compliance": "node test_compliance.js"
+    "test:compliance": "node test_compliance.js",
+    "test:supabase": "node test_supabase_render.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": ""
+  "description": "Alehulish Node.js backend & PWA for Render + Supabase"
 }

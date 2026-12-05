@@ -1,56 +1,28 @@
-# Alehulish (አለሁልሽ) — Firebase Backend
+# Alehulish (አለሁልሽ) — Node.js Backend (Render + Supabase)
 
-Backend module (`backend.js`) and Cloud Firestore security rules (`firestore.rules`) for the Alehulish women's safety SOS prototype.
+Zero-dependency Node.js backend ([server.js](file:///home/saw/Documents/Alehulish/server.js)) + PostgreSQL database schema for **Supabase** ([schema.sql](file:///home/saw/Documents/Alehulish/schema.sql)) + one-click **Render** deployment blueprint ([render.yaml](file:///home/saw/Documents/Alehulish/render.yaml)) + local PWA ([public/](file:///home/saw/Documents/Alehulish/public/index.html)).
 
-## Files
-- `firebaseConfig.js` — Firebase Web SDK initialization (`app`, `auth`, `db`) for `alehulish-8cc6b` (safe for React Native / Expo & Web; no service account keys).
-- `backend.js` — All 10+1 backend functions for the woman and helper screens (Firebase).
-- `backend.local.js` — Zero-install drop-in replacement for `backend.js` with the exact same API, talking to `server.js` over HTTP/SSE.
-- `server.js` — Zero-dependency local Node.js (`node:http`) server implementing the same nearest-helper matching, transactional accept/decline, and exact-location privacy rules as `firestore.rules`.
-- `firestore.rules` — Locked-down Firestore security rules (copy into **Firestore Database -> Rules** in Firebase Console and click **Publish**).
-- `seed.js` — Seeds `users/{uid}` and `helpers/{uid}` for test accounts while Firestore is in test mode.
-- `test_backend.js` — Verifies nearest-helper matching, decline/next-helper fallback, no-helper `"none"` state, stale/cancelled offer rejection, and exact-location privacy against Firebase.
-- `test_local.js` — Runs the full backend & privacy test suite against `server.js` + `backend.local.js` with zero internet or npm install.
+## Architecture
+- **Backend (`server.js` on Render)**: Built-in `node:http` + `node:crypto` REST/SSE server (zero `npm install` needed), HMAC-SHA256 auth tokens, server-side 10s/60s SOS matching (`sos-engine.js`), Fayda ID & Proclamation 1321/2024 compliance (`compliance-ledger.js`), hybrid Voice AI (`gemini-voice-adapter.js`), and vetted Safety Coach RAG (`safety-coach-ai.js`).
+- **Database (`supabase-store.js` + `schema.sql` on Supabase)**: Connects over HTTPS PostgREST using `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`. Exact GPS coordinates in `private_locations` are encrypted at rest with AES-256-GCM and purged on cancel/complete. Falls back cleanly to in-memory mode when `SUPABASE_URL` is unset (for offline Wi-Fi demos and tests).
+- **Client API (`backend.js` / `backend.local.js`)**: Works in both browsers/PWAs and Node.js. Point `window.__ALEHULISH_SERVER_URL__` or `localStorage.alehulish_server_url` to your Render URL (`https://<your-app>.onrender.com`).
 
-## Local Zero-Install Demo (Wi-Fi / Hotspot, No Internet Needed)
-1. Start the local server (requires Node.js, zero `npm install`):
-   ```bash
-   node server.js
-   ```
-   It prints your local and Wi-Fi LAN URLs (e.g., `http://192.168.x.x:3000`) and pre-seeds `woman@alehulish.test`, `helper1@alehulish.test`, and `helper2@alehulish.test` (password: `Test1234!`).
-2. Run the automated verification suite:
-   ```bash
-   node test_local.js
-   ```
-3. In your frontend/PWA, import from `./backend.local.js` (and optionally set `window.__ALEHULISH_SERVER_URL__` or `?server=http://<LAN-IP>:3000` if served from a different port). Swap back to `./backend.js` with zero API changes when using Firebase.
+## Setup & Deployment
 
-## Setup Order
-1. In Firebase Console:
-   - Enable **Authentication -> Email/Password** and add test users:
-     - `woman@alehulish.test`
-     - `helper1@alehulish.test`
-     - `helper2@alehulish.test`
-   - Create **Firestore Database** in **test mode**.
-2. Install dependencies and seed test profiles (while still in test mode):
-   ```bash
-   npm install
-   npm run seed
-   ```
-3. Lock down Firestore by pasting `firestore.rules` into **Firestore Database -> Rules** and clicking **Publish**.
-4. Run the verification suite against the locked-down database:
-   ```bash
-   npm test
-   ```
+### 1. Supabase Database
+1. Create a project in [Supabase](https://supabase.com).
+2. Open **SQL Editor**, paste [schema.sql](file:///home/saw/Documents/Alehulish/schema.sql), and click **Run** (creates all tables with Row-Level Security enabled).
+3. From **Project Settings -> API**, copy `Project URL` (`SUPABASE_URL`) and the `service_role` secret key (`SUPABASE_SERVICE_ROLE_KEY`).
 
-## `backend.js` API
-- `signIn(email, password)` -> `{ uid, role, name, status }`
-- `signOutUser()` -> `void`
-- `setAvailability(status, location)` -> updates `helpers/{uid}` with rounded approximate location
-- `createRequest(location)` -> creates `requests/{id}` + `requests/{id}/private/location` and offers nearest available helper
-- `watchRequest(id, callback, onError)` -> returns `unsubscribe()`
-- `watchOffers(callback, onError)` -> returns `unsubscribe()` (receives active offers for signed-in helper)
-- `acceptRequest(id)` -> transactional accept (fails if already taken, stale, or cancelled)
-- `declineRequest(id)` -> transactional decline
-- `offerNext(id, triedIds)` -> offers next nearest untried helper, or sets `status: "none"`
-- `cancelRequest(id)` -> sets `status: "cancelled"` and revokes helper access to `private/location`
-- `getLocation(id)` -> reads `requests/{id}/private/location` (allowed only for the woman and the currently accepted helper)
+### 2. Deploy Backend to Render
+1. Push this repo to GitHub and create a **Blueprint** or **Web Service** on [Render](https://render.com) using [render.yaml](file:///home/saw/Documents/Alehulish/render.yaml) (`startCommand: node server.js`, `healthCheckPath: /api/health`).
+2. Add environment variables in Render:
+   - `SUPABASE_URL`
+   - `SUPABASE_SERVICE_ROLE_KEY`
+   - `GEMINI_API_KEY` (optional, for Voice SOS & Safety Coach AI)
+
+### 3. Run Locally & Verify
+```bash
+npm start   # runs on http://localhost:3000 (in-memory, or Supabase if env vars are set)
+npm test    # runs all 9 test suites
+```

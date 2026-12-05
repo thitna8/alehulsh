@@ -567,13 +567,16 @@ const server = http.createServer(async (req, res) => {
 
       const prev = helpers.get(uid);
       const approx = toApproxLocation(location);
-      helpers.set(uid, {
+      const helperRecord = {
         status,
         location: approx,
         approved: prev ? prev.approved !== false : true,
         suspended: prev ? prev.suspended === true : false,
+        faydaVerifiedAt: prev?.faydaVerifiedAt ?? null,
         updatedAt: Date.now()
-      });
+      };
+      helpers.set(uid, helperRecord);
+      await supabaseStore.upsertHelper(uid, helperRecord).catch(() => {});
 
       sendJson(res, 200, { uid, status, location: approx });
       return;
@@ -622,11 +625,14 @@ const server = http.createServer(async (req, res) => {
       };
 
       requests.set(id, requestDoc);
-      privateLocations.set(id, {
+      const privLoc = {
         lat: exactLocation.lat,
         lng: exactLocation.lng,
         updatedAt: now
-      });
+      };
+      privateLocations.set(id, privLoc);
+      await supabaseStore.upsertRequest(id, requestDoc).catch(() => {});
+      await supabaseStore.upsertPrivateLocation(id, privLoc).catch(() => {});
 
       if (serverManaged) {
         engine.startServerManagedTimers(id, {
@@ -757,6 +763,7 @@ const server = http.createServer(async (req, res) => {
 
           engine.onRequestAccepted(requestId);
           notifyAllWatchersForRequest(requestId);
+          await supabaseStore.upsertRequest(requestId, data).catch(() => {});
 
           return {
             id: requestId,
@@ -791,6 +798,7 @@ const server = http.createServer(async (req, res) => {
 
           engine.clearOfferTimerOnly(requestId);
           notifyAllWatchersForRequest(requestId);
+          await supabaseStore.upsertRequest(requestId, data).catch(() => {});
 
           if (data.serverManaged) {
             engine.scheduleOfferRotation(requestId, 0);
@@ -858,6 +866,7 @@ const server = http.createServer(async (req, res) => {
           }
 
           notifyAllWatchersForRequest(requestId);
+          await supabaseStore.upsertRequest(requestId, data).catch(() => {});
 
           return {
             id: requestId,
@@ -893,6 +902,8 @@ const server = http.createServer(async (req, res) => {
 
           engine.purgeAndRevokeRequest(requestId);
           notifyAllWatchersForRequest(requestId);
+          await supabaseStore.upsertRequest(requestId, data).catch(() => {});
+          await supabaseStore.deletePrivateLocation(requestId).catch(() => {});
 
           return { id: requestId, status: "cancelled" };
         });
@@ -921,6 +932,8 @@ const server = http.createServer(async (req, res) => {
 
           engine.purgeAndRevokeRequest(requestId);
           notifyAllWatchersForRequest(requestId);
+          await supabaseStore.upsertRequest(requestId, data).catch(() => {});
+          await supabaseStore.deletePrivateLocation(requestId).catch(() => {});
 
           return { id: requestId, status: "completed" };
         });
@@ -965,6 +978,8 @@ const server = http.createServer(async (req, res) => {
         const updated = await engine.withRequestLock(requestId, async () =>
           engine.updateLiveLocation(requestId, uid, location)
         );
+        await supabaseStore.upsertRequest(requestId, requests.get(requestId)).catch(() => {});
+        await supabaseStore.upsertPrivateLocation(requestId, updated).catch(() => {});
         sendJson(res, 200, { location: updated });
         return;
       }
@@ -1050,6 +1065,7 @@ const server = http.createServer(async (req, res) => {
       };
       reports.set(id, report);
       recordAccessLog("report_filed", uid, cleanHelperId, "ok");
+      await supabaseStore.upsertReport(report).catch(() => {});
 
       sendJson(res, 201, report);
       return;
@@ -1107,6 +1123,7 @@ const server = http.createServer(async (req, res) => {
       }
       data.updatedAt = Date.now();
       recordAccessLog("helper_trust_updated", uid, targetUid, data.suspended ? "suspended" : "active");
+      await supabaseStore.upsertHelper(targetUid, data).catch(() => {});
 
       sendJson(res, 200, {
         uid: targetUid,
@@ -1142,9 +1159,11 @@ const server = http.createServer(async (req, res) => {
           helperData.suspended = true;
           helperData.status = "offline";
           helperData.updatedAt = Date.now();
+          await supabaseStore.upsertHelper(report.helperId, helperData).catch(() => {});
         }
       }
       recordAccessLog("report_resolved", uid, report.helperId, action);
+      await supabaseStore.upsertReport(report).catch(() => {});
 
       sendJson(res, 200, report);
       return;
@@ -1230,6 +1249,11 @@ const server = http.createServer(async (req, res) => {
       const { uid } = requireAuth(req, urlObj);
       const body = await readJsonBody(req);
       const result = compliance.verifyWithFayda(uid, body);
+      const user = usersByUid.get(uid);
+      if (user) await supabaseStore.upsertUser(user).catch(() => {});
+      if (user?.role === "helper" && helpers.has(uid)) {
+        await supabaseStore.upsertHelper(uid, helpers.get(uid)).catch(() => {});
+      }
       sendJson(res, 200, result);
       return;
     }
@@ -1293,17 +1317,37 @@ function getLanUrls(port) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
-  server.listen(PORT, HOST, () => {
-    console.log("Alehulish local SOS server running (zero npm dependencies):");
-    console.log(`  Local:   http://localhost:${PORT}`);
-    for (const url of getLanUrls(PORT)) {
-      console.log(`  Wi-Fi:   ${url}`);
-    }
-    console.log("Pre-seeded test accounts (password:", DEFAULT_PASSWORD, "):");
-    for (const user of usersByUid.values()) {
-      console.log(`  - ${user.role.padEnd(6)} ${user.email} (${user.uid})`);
-    }
-  });
+  supabaseStore
+    .hydrateOrSeed({
+      usersByEmail,
+      usersByUid,
+      helpers,
+      requests,
+      privateLocations,
+      reports,
+      accessLogs
+    })
+    .then((res) => {
+      if (res?.hydrated) {
+        console.log(`Supabase database connected (${res.seeded ? "seeded initial test accounts" : "hydrated existing state"}).`);
+      }
+    })
+    .catch((err) => {
+      console.error("Supabase startup hydration warning:", err.message);
+    })
+    .finally(() => {
+      server.listen(PORT, HOST, () => {
+        console.log(`Alehulish backend running (storage: ${supabaseStore.enabled ? "supabase" : "in-memory"}):`);
+        console.log(`  Local:   http://localhost:${PORT}`);
+        for (const url of getLanUrls(PORT)) {
+          console.log(`  Wi-Fi:   ${url}`);
+        }
+        console.log("Pre-seeded test accounts (password:", DEFAULT_PASSWORD, "):");
+        for (const user of usersByUid.values()) {
+          console.log(`  - ${user.role.padEnd(6)} ${user.email} (${user.uid})`);
+        }
+      });
+    });
 }
 
-export { server, engine, compliance };
+export { server, engine, compliance, supabaseStore };
