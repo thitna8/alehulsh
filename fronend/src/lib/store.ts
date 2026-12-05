@@ -12,7 +12,7 @@ import type {
   WorkerRequest,
   WorkerTab,
 } from "../types";
-import { ACCEPT_DELAY_MS, SEARCH_TIMEOUT_MS } from "../constants";
+import { ACCEPT_DELAY_MS, OFFER_WINDOW_MS, SEARCH_TIMEOUT_MS, VOICE_COUNTDOWN_MS } from "../constants";
 import {
   DEMO_ADDIS_AREAS,
   INITIAL_ADMIN_APPEALS,
@@ -83,6 +83,7 @@ const DEFAULT_STATE: AppState = {
     discreetMode: false,
     noWorkersDemo: false,
     neutralNotifications: true,
+    sosConfirmMode: "countdown_5s",
   },
   voiceGuard: DEFAULT_VOICE_GUARD,
   privateNotes: [],
@@ -166,6 +167,8 @@ function commit(patch: Partial<AppState>) {
 /* --- SOS state machine --- */
 let sosTimer: number | null = null;
 let submitTimer: number | null = null;
+let offerTimer: number | null = null;
+let arriveTimer: number | null = null;
 
 function clearSOSTimers() {
   if (sosTimer) {
@@ -176,18 +179,41 @@ function clearSOSTimers() {
     clearTimeout(submitTimer);
     submitTimer = null;
   }
+  if (offerTimer) {
+    clearTimeout(offerTimer);
+    offerTimer = null;
+  }
+  if (arriveTimer) {
+    clearTimeout(arriveTimer);
+    arriveTimer = null;
+  }
 }
 
 function startSOSSearch() {
-  if (sosTimer) clearTimeout(sosTimer);
+  clearSOSTimers();
   const st = state.settings;
   if (st.noWorkersDemo) {
     sosTimer = window.setTimeout(() => {
       if (!state.sosRequest || state.sosRequest.status === "cancelled") return;
       commit({ sosRequest: { ...state.sosRequest, status: "none_available" } });
     }, SEARCH_TIMEOUT_MS);
-  } else {
-    sosTimer = window.setTimeout(() => {
+    return;
+  }
+
+  // Stage 1 -> Stage 2: Worker found (offer sent — 10s window)
+  sosTimer = window.setTimeout(() => {
+    if (!state.sosRequest || state.sosRequest.status === "cancelled") return;
+    commit({
+      sosRequest: {
+        ...state.sosRequest,
+        status: "worker_found",
+        offerSentAt: Date.now(),
+        workerName: "Marta Bekele",
+      },
+    });
+
+    // Stage 2 -> Stage 3: Worker accepts within 10s offer window (unlocks exact pin)
+    offerTimer = window.setTimeout(() => {
       if (!state.sosRequest || state.sosRequest.status === "cancelled") return;
       commit({
         sosRequest: {
@@ -198,44 +224,115 @@ function startSOSSearch() {
           workerEta: 6,
         },
       });
-    }, ACCEPT_DELAY_MS);
+
+      // Stage 3 -> Stage 4: Worker arriving / arrived confirmation
+      arriveTimer = window.setTimeout(() => {
+        if (!state.sosRequest || state.sosRequest.status === "cancelled") return;
+        commit({
+          sosRequest: {
+            ...state.sosRequest,
+            status: "arriving",
+            arrivedAt: Date.now(),
+          },
+        });
+      }, Math.min(OFFER_WINDOW_MS, 6000));
+    }, 4500);
+  }, ACCEPT_DELAY_MS);
+}
+
+async function beginStage1Search(reqId: string, useGps: boolean, manualArea?: string) {
+  if (!state.sosRequest || state.sosRequest.id !== reqId || state.sosRequest.status === "cancelled") return;
+  commit({
+    sosRequest: {
+      ...state.sosRequest,
+      status: "searching",
+      createdAt: Date.now(),
+      gpsShared: useGps,
+      area: manualArea?.trim() || state.sosRequest.area,
+    },
+  });
+
+  if (useGps) {
+    const resolved = await resolveCurrentLocation(true);
+    if (state.sosRequest && state.sosRequest.id === reqId && state.sosRequest.status !== "cancelled") {
+      commit({
+        sosRequest: {
+          ...state.sosRequest,
+          area: resolved.area,
+          address: resolved.address,
+          lat: resolved.lat,
+          lng: resolved.lng,
+          gpsShared: true,
+        },
+      });
+    }
   }
+  startSOSSearch();
 }
 
 export async function triggerSOS(source: "manual" | "voice" | "shortcut" = "manual") {
   clearSOSTimers();
   const fallback = DEMO_ADDIS_AREAS[0];
+  const needsConsent = source === "manual" && !state.locationConsent;
+  const needsCountdown = !needsConsent && source === "manual" && state.settings.sosConfirmMode === "countdown_5s";
+
+  const initialStatus = needsConsent ? "consent" : needsCountdown ? "countdown" : "searching";
+
   const initialReq: SOSRequest = {
     id: `SOS-${Date.now().toString().slice(-5)}`,
-    status: "submitted",
+    status: initialStatus,
     createdAt: Date.now(),
     area: fallback.name,
     address: fallback.address,
     lat: fallback.lat,
     lng: fallback.lng,
+    gpsShared: state.settings.locationSharing,
+    checkInStatus: "pending",
     triggerSource: source,
   };
   commit({ role: "user", onboarded: true, sosRequest: initialReq, screen: "request-status" });
 
-  // Resolve GPS gently in background if consent & locationSharing enabled
-  const resolved = await resolveCurrentLocation(state.settings.locationSharing);
-  if (state.sosRequest && state.sosRequest.id === initialReq.id && state.sosRequest.status !== "cancelled") {
+  if (initialStatus === "countdown") {
+    submitTimer = window.setTimeout(() => {
+      void beginStage1Search(initialReq.id, state.settings.locationSharing);
+    }, VOICE_COUNTDOWN_MS);
+  } else if (initialStatus === "searching") {
+    await beginStage1Search(initialReq.id, state.settings.locationSharing);
+  }
+}
+
+export async function confirmSOSConsent(options: { useGps: boolean; manualArea?: string }) {
+  if (!state.sosRequest) return;
+  setStoredLocationConsent(true);
+  commit({
+    locationConsent: true,
+    settings: { ...state.settings, locationSharing: options.useGps },
+  });
+
+  const reqId = state.sosRequest.id;
+  if (state.settings.sosConfirmMode === "countdown_5s") {
+    clearSOSTimers();
     commit({
       sosRequest: {
         ...state.sosRequest,
-        area: resolved.area,
-        address: resolved.address,
-        lat: resolved.lat,
-        lng: resolved.lng,
+        status: "countdown",
+        createdAt: Date.now(),
+        gpsShared: options.useGps,
+        area: options.manualArea?.trim() || state.sosRequest.area,
       },
     });
+    submitTimer = window.setTimeout(() => {
+      void beginStage1Search(reqId, options.useGps, options.manualArea);
+    }, VOICE_COUNTDOWN_MS);
+  } else {
+    await beginStage1Search(reqId, options.useGps, options.manualArea);
   }
+}
 
-  submitTimer = window.setTimeout(() => {
-    if (!state.sosRequest || state.sosRequest.id !== initialReq.id || state.sosRequest.status === "cancelled") return;
-    commit({ sosRequest: { ...state.sosRequest, status: "searching" } });
-    startSOSSearch();
-  }, 1500);
+export async function dispatchSOSNow() {
+  if (!state.sosRequest) return;
+  clearSOSTimers();
+  await beginStage1Search(state.sosRequest.id, Boolean(state.sosRequest.gpsShared), state.sosRequest.area);
 }
 
 export function cancelSOS() {
@@ -249,10 +346,17 @@ export function resetSOS() {
   commit({ sosRequest: null, screen: "home" });
 }
 
-export function completeSOS() {
+export function completeSOS(checkInStatus: "confirmed_safe" | "silent_protected" = "confirmed_safe") {
   clearSOSTimers();
   if (!state.sosRequest) return;
-  commit({ sosRequest: { ...state.sosRequest, status: "completed", completedAt: Date.now() } });
+  commit({
+    sosRequest: {
+      ...state.sosRequest,
+      status: "completed",
+      completedAt: Date.now(),
+      checkInStatus,
+    },
+  });
 }
 
 /* --- Actions --- */

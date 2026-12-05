@@ -261,6 +261,12 @@ export default function AccountScreen() {
             onChange={(v) => setVoiceGuard({ wakeLockEnabled: v })}
           />
           <Toggle
+            label="5-second SOS cancel countdown"
+            description="Gives 5s to cancel accidental taps (turn off for instant dispatch)"
+            checked={settings.sosConfirmMode === "countdown_5s"}
+            onChange={(v) => setSettings({ sosConfirmMode: v ? "countdown_5s" : "quick_confirm" })}
+          />
+          <Toggle
             label="Location sharing"
             description="Approximate area during SOS search; exact pin only on worker accept"
             checked={settings.locationSharing}

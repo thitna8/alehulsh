@@ -32,9 +32,13 @@ export type VoiceLanguage = "en" | "am" | "om" | "ti";
 
 export type SOSStatus =
   | "idle"
+  | "consent"
+  | "countdown"
   | "submitted"
   | "searching"
+  | "worker_found"
   | "accepted"
+  | "arriving"
   | "completed"
   | "none_available"
   | "cancelled";
@@ -77,6 +81,7 @@ export interface Settings {
   discreetMode: boolean;
   noWorkersDemo: boolean;
   neutralNotifications: boolean;
+  sosConfirmMode: "countdown_5s" | "quick_confirm";
 }
 
 export interface VoiceGuardConfig {
@@ -100,7 +105,9 @@ export interface SOSRequest {
   id: string;
   status: SOSStatus;
   createdAt: number;
+  offerSentAt?: number;
   acceptedAt?: number;
+  arrivedAt?: number;
   completedAt?: number;
   workerName?: string;
   workerEta?: number;
@@ -108,6 +115,8 @@ export interface SOSRequest {
   address?: string;
   lat?: number;
   lng?: number;
+  gpsShared?: boolean;
+  checkInStatus?: "pending" | "confirmed_safe" | "silent_protected";
   triggerSource?: "manual" | "voice" | "shortcut";
 }
 

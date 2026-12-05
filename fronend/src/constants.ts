@@ -49,6 +49,7 @@ export const WORKER_NAV_ITEMS: Array<{ tab: WorkerTab; label: string }> = [
 ];
 
 export const SEARCH_TIMEOUT_MS = 45_000;
-export const ACCEPT_DELAY_MS = 12_000;
+export const OFFER_WINDOW_MS = 10_000;
+export const ACCEPT_DELAY_MS = 4_500;
 export const VOICE_COUNTDOWN_MS = 5_000;
 export const EMERGENCY_PHONE = "991";
