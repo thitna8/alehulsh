@@ -9,6 +9,7 @@ import Consent from './src/Consent';
 import Lessons from './src/Lessons';
 import Support from './src/Support';
 import Account from './src/Account';
+import { Header, TabBar } from './src/Chrome';
 import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
@@ -114,10 +115,7 @@ export default function App() {
 
   return (
     <View style={s.app}>
-      <View style={s.header}>
-        <Text style={s.brand}>አለሁልሽ</Text>
-        <Pressable style={s.exit} onPress={() => { setHidden(true); setTab('sos'); }}><Text style={s.exitText}>✕ Quick exit</Text></Pressable>
-      </View>
+      <Header onExit={() => { setHidden(true); setTab('sos'); }} />
       <ScrollView key={tab} contentContainerStyle={s.content}>
         {tab === 'sos' && (<View>
           {req.state !== 'idle' && <ContactAlert />}
@@ -146,14 +144,7 @@ export default function App() {
         </View>)}
         {tab === 'account' && <Account onContacts={() => setTab('support')} onConsent={() => setAccess('none')} />}
       </ScrollView>
-      <View style={s.bar}>
-        {TABS.map(([key, icon, am, en]) => (
-          <Pressable key={key} style={s.tab} onPress={() => setTab(key)} accessibilityRole="tab" accessibilityLabel={en}>
-            <View style={[s.pill, tab === key && s.pillOn]}><Text style={s.icon}>{icon}</Text></View>
-            <Text style={[s.tabText, tab === key && s.tabOn]}>{am}</Text><Text style={s.tabEn}>{en}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <TabBar tabs={TABS} current={tab} onChange={setTab} />
     </View>
   );
 }
