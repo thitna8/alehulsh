@@ -17,15 +17,7 @@ export type Screen =
 
 export type WorkerTab = "dashboard" | "incoming" | "active" | "earnings";
 
-export type AdminTab =
-  | "overview"
-  | "workers"
-  | "requests"
-  | "reviews"
-  | "payments"
-  | "funds"
-  | "appeals"
-  | "reports";
+export type AdminTab = "overview" | "requests_reviews" | "workers" | "financials";
 
 export type Language = "en" | "am";
 export type VoiceLanguage = "en" | "am" | "om" | "ti";
@@ -196,7 +188,9 @@ export interface AdminReviewItem {
   area: string;
   outcome: string;
   date: string;
-  verificationStatus: "pending" | "verified" | "flagged";
+  paymentReservation: "Reserved (100 ETB)" | "Not Reserved";
+  verificationStatus: "pending" | "approved" | "rejected" | "second_review";
+  reviewNote?: string;
 }
 
 export interface FundAllocation {

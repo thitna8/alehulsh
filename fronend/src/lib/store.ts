@@ -657,26 +657,41 @@ export function resolveAppeal(id: string, status: "second_review" | "resolved" |
   });
 }
 
-export function verifyAssistanceReview(id: string, verificationStatus: "verified" | "flagged") {
+export function toggleWorkerStatus(id: string) {
   commit({
-    adminReviews: state.adminReviews.map((r) => (r.id === id ? { ...r, verificationStatus } : r)),
+    adminWorkers: state.adminWorkers.map((w) =>
+      w.id === id ? { ...w, status: w.status === "active" ? ("inactive" as const) : ("active" as const) } : w
+    ),
   });
 }
 
-/* --- Deep links (?action=sos | voice-sos | support) --- */
+export function verifyAssistanceReview(
+  id: string,
+  verificationStatus: "approved" | "rejected" | "second_review",
+  reviewNote?: string
+) {
+  commit({
+    adminReviews: state.adminReviews.map((r) =>
+      r.id === id ? { ...r, verificationStatus, reviewNote: reviewNote ?? r.reviewNote } : r
+    ),
+  });
+}
+
+/* --- Deep links (?action=sos | voice | voice-sos | support, ?screen=support) --- */
 export function handleDeepLinkAction() {
   if (typeof window === "undefined") return;
   const params = new URLSearchParams(window.location.search);
   const action = params.get("action");
-  if (!action) return;
+  const screenParam = params.get("screen");
+  if (!action && !screenParam) return;
 
   window.history.replaceState({}, "", window.location.pathname);
 
   if (action === "sos") {
     void triggerSOS("shortcut");
-  } else if (action === "voice-sos") {
+  } else if (action === "voice" || action === "voice-sos") {
     commit({ role: "user", onboarded: true, screen: "home", voiceGuard: { ...state.voiceGuard, armed: true } });
-  } else if (action === "support") {
+  } else if (action === "support" || screenParam === "support") {
     commit({ role: "user", onboarded: true, screen: "support" });
   }
 }

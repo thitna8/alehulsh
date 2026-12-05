@@ -17,15 +17,67 @@ export default function FinancialReportScreen() {
     <div className="space-y-6">
       {/* Monthly Financial Report Summary */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <SectionTitle kicker={report.month} title="Monthly Financial Report" />
           <SimulatedBadge label="Simulated Ledger" />
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <BalanceCard title="Subscriptions" amountEtb={report.totalSubscriptionsEtb} tone="navy" subtitle="10 & 30 ETB plans" />
-          <BalanceCard title="Registrations" amountEtb={report.totalRegistrationsEtb} tone="teal" subtitle="20 ETB one-time" />
-          <BalanceCard title="100 ETB Reserves" amountEtb={report.reservedForAssistanceEtb} tone="green" subtitle="Worker dispatch reserve" />
-          <BalanceCard title="Support Fund Pool" amountEtb={report.supportFundBalanceEtb} tone="warning" subtitle={`${report.freeSosRequestsCount} free SOS requests`} />
+
+        {/* Proposed Revenue vs 100 ETB Payout Lifecycle */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <BalanceCard
+            title="Proposed Registrations (20 ETB)"
+            amountEtb={report.totalRegistrationsEtb}
+            tone="navy"
+            subtitle="Simulated demo intake"
+          />
+          <BalanceCard
+            title="Monthly Plans (10 ETB)"
+            amountEtb={report.monthlyPlansEtb}
+            tone="navy"
+            subtitle="Simulated demo subscriptions"
+          />
+          <BalanceCard
+            title="Quarterly Plans (30 ETB)"
+            amountEtb={report.quarterlyPlansEtb}
+            tone="teal"
+            subtitle="Simulated demo subscriptions"
+          />
+          <BalanceCard
+            title="Reserved Worker Payouts (100 ETB)"
+            amountEtb={report.reservedForAssistanceEtb}
+            tone="teal"
+            subtitle="Held for active/pending claims"
+          />
+          <BalanceCard
+            title="Approved Worker Payouts"
+            amountEtb={report.approvedPayoutsEtb}
+            tone="green"
+            subtitle="Cleared for settlement"
+          />
+          <BalanceCard
+            title="Paid Out to Workers"
+            amountEtb={report.paidOutToWorkersEtb}
+            tone="green"
+            subtitle="Disbursed (simulated)"
+          />
+          <BalanceCard
+            title="Failed Payouts"
+            amountEtb={report.failedPayoutsEtb}
+            tone="danger"
+            subtitle="Transfer retry needed"
+          />
+          <BalanceCard
+            title="Support Fund Pool Balance"
+            amountEtb={report.supportFundBalanceEtb}
+            tone="warning"
+            subtitle={`${report.freeSosRequestsCount} free SOS requests covered`}
+          />
+          <BalanceCard
+            title="Allocated from Support Fund"
+            amountEtb={allocatedTotal}
+            tone="navy"
+            subtitle={`${fundAllocations.length} allocations logged`}
+          />
         </div>
       </section>
 

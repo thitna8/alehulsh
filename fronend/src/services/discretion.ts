@@ -104,3 +104,19 @@ export function savePrivateNotes(notes: PrivateNote[]): void {
 export function clearDiscretionStorage(): void {
   Object.values(DISCRETION_KEYS).forEach((k) => storage.removeItem(k));
 }
+
+export const DEFAULT_APP_TITLE = "Alehulish — Safe. Supported. Strong.";
+export const DISCREET_APP_TITLE = "Daily Notes & Weather";
+export const DEFAULT_THEME_COLOR = "#17365D";
+export const DISCREET_THEME_COLOR = "#F7F9FC";
+export const DISCREET_PWA_ICON_LIMITATION =
+  "Note: Discreet Mode updates the active browser tab title and status bar theme color while open, but installed home-screen icons and app names set in manifest.webmanifest remain fixed by your OS after installation.";
+
+export function syncDiscreetDocumentMetadata(discreet: boolean): void {
+  if (typeof document === "undefined") return;
+  document.title = discreet ? DISCREET_APP_TITLE : DEFAULT_APP_TITLE;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute("content", discreet ? DISCREET_THEME_COLOR : DEFAULT_THEME_COLOR);
+  }
+}

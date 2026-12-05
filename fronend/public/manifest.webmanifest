@@ -1,13 +1,14 @@
 {
+  "id": "/",
   "name": "Alehulish (አለሁልሽ) — Women's Safety",
   "short_name": "Alehulish",
   "description": "Calm, private safety companion: free Emergency SOS, Voice Guard, trusted contacts, support hub, and safety lessons.",
-  "start_url": "/",
+  "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#F8F9FA",
-  "theme_color": "#102A43",
+  "background_color": "#F7F9FC",
+  "theme_color": "#17365D",
   "categories": ["lifestyle", "utilities", "medical"],
   "icons": [
     {
@@ -37,24 +38,24 @@
   ],
   "shortcuts": [
     {
-      "name": "Emergency SOS",
+      "name": "Trigger SOS",
       "short_name": "SOS",
-      "description": "Open directly into Emergency SOS countdown",
+      "description": "Launch directly into Emergency SOS activation",
       "url": "/?action=sos",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Arm Voice Guard",
-      "short_name": "Voice Guard",
-      "description": "Launch and arm on-device Voice Guard commute mode",
-      "url": "/?action=voice-sos",
+      "name": "Voice Guard",
+      "short_name": "Voice",
+      "description": "Open and arm on-device Voice Guard listening",
+      "url": "/?action=voice",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Free Support Hub",
+      "name": "Support Hub",
       "short_name": "Support",
-      "description": "Open offline-capable support directory and resources",
-      "url": "/?action=support",
+      "description": "Open offline-ready support resources and directory",
+      "url": "/?screen=support",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]

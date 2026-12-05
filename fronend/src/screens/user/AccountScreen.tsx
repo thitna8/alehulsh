@@ -23,7 +23,7 @@ import {
   subscribePlan,
   useAppState,
 } from "../../lib/store";
-import { formatNotificationPreview } from "../../services/discretion";
+import { DISCREET_PWA_ICON_LIMITATION, formatNotificationPreview } from "../../services/discretion";
 import { evaluateEligibility } from "../../services/payments";
 import { VOICE_LANGUAGE_LABELS } from "../../services/voiceTrigger";
 import type { PlanType, Role, VoiceLanguage } from "../../types";
@@ -263,11 +263,14 @@ export default function AccountScreen() {
           </Card>
 
           <Toggle
-            label="Discreet app title"
-            description="Shows 'Daily Planner' in header instead of Alehulish"
+            label="Discreet mode"
+            description="Shows 'Daily Notes & Weather' in the browser tab and neutral header"
             checked={settings.discreetMode}
             onChange={(v) => setSettings({ discreetMode: v })}
           />
+          <p className="rounded-xl border border-[#D9E2EC] bg-[#EAF2FB]/60 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#486581]">
+            {DISCREET_PWA_ICON_LIMITATION}
+          </p>
           <Toggle
             label="Keep screen awake in Voice Guard"
             description="Uses Wake Lock API during active commute mode"
