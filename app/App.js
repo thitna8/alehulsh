@@ -7,6 +7,8 @@ import ContactAlert from './src/ContactAlert';
 import HomeCards from './src/HomeCards';
 import Consent from './src/Consent';
 import Lessons from './src/Lessons';
+import Support from './src/Support';
+import Account from './src/Account';
 import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
@@ -122,13 +124,7 @@ export default function App() {
           {req.state === 'idle' ? <SosScreen req={req} onSos={sos} /> : <Button title="Close" kind="outline" onPress={() => setReq(IDLE)} />}
           {req.state === 'idle' && <HomeCards onContacts={() => setTab('support')} onLessons={() => setTab('learn')} onSupport={() => setTab('support')} />}
         </View>)}
-        {tab === 'support' && (<View>
-          <Heading title="Private support" sub="Free. Nothing here alerts anyone." />
-          <TrustedContacts />
-          <List items={ABUSE} />
-          <Card title="Legal information">Not available yet. It will be added after legal review.</Card>
-          <Card title="Service directory">Not available yet. Organisations and phone numbers are being verified.</Card>
-        </View>)}
+        {tab === 'support' && <Support items={ABUSE} onSos={() => setTab('sos')} />}
         {tab === 'learn' && <Lessons items={LESSONS} onSos={() => setTab('sos')} />}
         {tab === 'helper' && (<View>
           <Heading title="Assistance Worker" sub="Demo view of what a paid assistance worker sees." />
@@ -148,11 +144,7 @@ export default function App() {
             </Card>
           ) : <Card>No requests right now.</Card>}
         </View>)}
-        {tab === 'account' && (<View>
-          <Heading title="My account" sub="More features are coming." />
-          <Card title="Free for emergencies">SOS, calling your contacts and violence support need no payment.</Card>
-          <Card title="Not available yet">Assistance workers, identity verification, payments and fee waivers.</Card>
-        </View>)}
+        {tab === 'account' && <Account onContacts={() => setTab('support')} onConsent={() => setAccess('none')} />}
       </ScrollView>
       <View style={s.bar}>
         {TABS.map(([key, icon, am, en]) => (
