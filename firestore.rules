@@ -1,0 +1,330 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Alehulish (አለሁልሽ) Women's Safety SOS App
+// ===============================================================
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - name: string (required, non-empty, <= 100 chars)
+//   - role: string (required, 'woman' | 'helper' | 'admin')
+//   - status: string (required, <= 50 chars)
+// Access: Read-only for the owning user; writes managed by Admin SDK / Console.
+//
+// Collection: helpers
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - status: string (required, 'available' | 'busy' | 'offline')
+//   - location: map { lat: number (-90..90), lng: number (-180..180) } (optional, approximate)
+//   - updatedAt: timestamp (optional)
+// Access: Readable by any signed-in user for nearest-helper discovery;
+//         creatable and updatable only by the owning helper.
+//
+// Collection: requests
+// Document ID: {requestId}
+// Fields:
+//   - womanId: string (required, immutable, <= 128 chars, creator's Auth UID)
+//   - status: string (required, 'searching' | 'offered' | 'accepted' | 'declined' | 'cancelled' | 'none' | 'completed')
+//   - offeredHelperId: string | null (optional, <= 128 chars)
+//   - acceptedHelperId: string | null (required, <= 128 chars when non-null)
+//   - triedHelperIds: list of strings (optional, <= 100 items, each UID <= 128 chars)
+//   - declinedHelperIds: list of strings (optional, <= 100 items, each UID <= 128 chars)
+//   - distanceKm: number | null (optional, 0..20050)
+//   - approxLocation: map { lat: number (-90..90), lng: number (-180..180) } | null (optional)
+//   - createdAt: timestamp | null (optional, immutable once set)
+//   - updatedAt: timestamp | null (optional)
+//   - offerExpiresAt: timestamp | null (optional)
+//   - acceptedAt: timestamp | null (optional)
+//   - cancelledAt: timestamp | null (optional)
+// Access: Readable by womanId, current offeredHelperId, or acceptedHelperId.
+//         Created by womanId. Updated by womanId (offerNext / cancelRequest / etc.)
+//         or by currently offered helper (accept / decline while status == 'offered').
+//
+// Subcollection: requests/{requestId}/private
+// Document ID: {docId} (only 'location' is permitted)
+// Fields:
+//   - lat: number (required, -90..90)
+//   - lng: number (required, -180..180)
+//   - updatedAt: timestamp (optional)
+// Access: Readable only when docId == 'location', parent request exists, and caller is
+//         parent's womanId OR (parent's status == 'accepted' && acceptedHelperId == caller).
+//         Writable only by parent's womanId.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUid(val) {
+      return val is string && val.size() > 0 && val.size() <= 128;
+    }
+
+    function isOptionalNullableUid(data, field) {
+      return !(field in data) || data[field] == null || isValidUid(data[field]);
+    }
+
+    function isOptionalNullableTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isValidLatLngMap(loc) {
+      return loc is map &&
+        loc.keys().hasOnly(['lat', 'lng']) &&
+        loc.keys().hasAll(['lat', 'lng']) &&
+        loc.lat is number &&
+        loc.lng is number &&
+        loc.lat >= -90 && loc.lat <= 90 &&
+        loc.lng >= -180 && loc.lng <= 180;
+    }
+
+    function isValidUidList(items, maxSize) {
+      return items is list &&
+        items.size() <= maxSize &&
+        (items.size() < 1 || isValidUid(items[0])) &&
+        (items.size() < 2 || isValidUid(items[1])) &&
+        (items.size() < 3 || isValidUid(items[2])) &&
+        (items.size() < 4 || isValidUid(items[3])) &&
+        (items.size() < 5 || isValidUid(items[4]));
+    }
+
+    function isOptionalNullableUidList(data, field, maxSize) {
+      return !(field in data) || data[field] == null || isValidUidList(data[field], maxSize);
+    }
+
+    function requestPath(requestId) {
+      return /databases/$(database)/documents/requests/$(requestId);
+    }
+
+    function requestExists(requestId) {
+      return exists(requestPath(requestId));
+    }
+
+    function getRequestData(requestId) {
+      return get(requestPath(requestId)).data;
+    }
+
+    function canWritePrivateLocation(requestId) {
+      return (requestExists(requestId) && getRequestData(requestId).womanId == request.auth.uid) ||
+        (existsAfter(requestPath(requestId)) && getAfter(requestPath(requestId)).data.womanId == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidHelper(data) {
+      return hasOnlyAllowedFields(['status', 'location', 'updatedAt']) &&
+        hasRequiredFields(['status']) &&
+        data.status is string &&
+        data.status in ['available', 'busy', 'offline'] &&
+        (!('location' in data) || data.location == null || isValidLatLngMap(data.location)) &&
+        isOptionalNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidRequest(data) {
+      return hasOnlyAllowedFields([
+          'womanId', 'status', 'offeredHelperId', 'acceptedHelperId',
+          'triedHelperIds', 'declinedHelperIds', 'distanceKm', 'approxLocation',
+          'createdAt', 'updatedAt', 'offerExpiresAt', 'acceptedAt', 'cancelledAt'
+        ]) &&
+        hasRequiredFields(['womanId', 'status', 'acceptedHelperId']) &&
+        isValidUid(data.womanId) &&
+        data.status is string &&
+        data.status in ['searching', 'offered', 'accepted', 'declined', 'cancelled', 'none', 'completed'] &&
+        isOptionalNullableUid(data, 'offeredHelperId') &&
+        (data.acceptedHelperId == null || isValidUid(data.acceptedHelperId)) &&
+        isOptionalNullableUidList(data, 'triedHelperIds', 100) &&
+        isOptionalNullableUidList(data, 'declinedHelperIds', 100) &&
+        (!('distanceKm' in data) || data.distanceKm == null ||
+          (data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 20050)) &&
+        (!('approxLocation' in data) || data.approxLocation == null || isValidLatLngMap(data.approxLocation)) &&
+        isOptionalNullableTimestamp(data, 'createdAt') &&
+        isOptionalNullableTimestamp(data, 'updatedAt') &&
+        isOptionalNullableTimestamp(data, 'offerExpiresAt') &&
+        isOptionalNullableTimestamp(data, 'acceptedAt') &&
+        isOptionalNullableTimestamp(data, 'cancelledAt') &&
+        // Cross-field state invariants
+        (data.status != 'offered' || (('offeredHelperId' in data) && isValidUid(data.offeredHelperId))) &&
+        (data.status != 'accepted' || isValidUid(data.acceptedHelperId)) &&
+        (data.status != 'cancelled' ||
+          ((!('offeredHelperId' in data) || data.offeredHelperId == null) && data.acceptedHelperId == null)) &&
+        (!(data.status in ['searching', 'offered', 'none', 'declined']) || data.acceptedHelperId == null);
+    }
+
+    function isValidRequestCreate(data) {
+      return isValidRequest(data) &&
+        data.womanId == request.auth.uid &&
+        data.acceptedHelperId == null &&
+        data.status in ['searching', 'offered', 'none'];
+    }
+
+    function isValidWomanRequestUpdate(data, prev) {
+      return prev.womanId == request.auth.uid &&
+        data.womanId == prev.womanId &&
+        (!('createdAt' in prev) || ('createdAt' in data && data.createdAt == prev.createdAt)) &&
+        // Woman cannot arbitrarily assign acceptedHelperId to a non-null value
+        (data.acceptedHelperId == null || data.acceptedHelperId == prev.acceptedHelperId) &&
+        // Woman cannot unilaterally transition a request into 'accepted' or 'declined'
+        (data.status in ['searching', 'offered', 'cancelled', 'none', 'completed'] ||
+          (data.status == 'accepted' && prev.status == 'accepted'));
+    }
+
+    function isValidHelperDeclinedIdsUpdate(data, prev) {
+      return !data.diff(prev).affectedKeys().hasAny(['declinedHelperIds']) ||
+        (
+          'declinedHelperIds' in prev &&
+          prev.declinedHelperIds is list &&
+          data.declinedHelperIds is list &&
+          data.declinedHelperIds.size() <= prev.declinedHelperIds.size() + 1 &&
+          data.declinedHelperIds.hasAll(prev.declinedHelperIds) &&
+          data.declinedHelperIds.hasOnly(prev.declinedHelperIds.concat([request.auth.uid]))
+        ) ||
+        (
+          (!('declinedHelperIds' in prev) || prev.declinedHelperIds == null) &&
+          data.declinedHelperIds == [request.auth.uid]
+        );
+    }
+
+    function isValidHelperRequestUpdate(data, prev) {
+      return prev.status == 'offered' &&
+        prev.offeredHelperId == request.auth.uid &&
+        data.womanId == prev.womanId &&
+        (!('createdAt' in prev) || ('createdAt' in data && data.createdAt == prev.createdAt)) &&
+        (!('approxLocation' in prev) || ('approxLocation' in data && data.approxLocation == prev.approxLocation)) &&
+        (
+          // Accept transition
+          (
+            data.diff(prev).affectedKeys().hasOnly(['status', 'acceptedHelperId', 'acceptedAt', 'updatedAt']) &&
+            data.status == 'accepted' &&
+            data.acceptedHelperId == request.auth.uid &&
+            data.offeredHelperId == prev.offeredHelperId
+          ) ||
+          // Decline transition
+          (
+            data.diff(prev).affectedKeys().hasOnly(['status', 'acceptedHelperId', 'offeredHelperId', 'declinedHelperIds', 'updatedAt']) &&
+            data.status == 'declined' &&
+            data.acceptedHelperId == null &&
+            data.offeredHelperId == null &&
+            isValidHelperDeclinedIdsUpdate(data, prev)
+          )
+        );
+    }
+
+    function isValidPrivateLocation(data) {
+      return hasOnlyAllowedFields(['lat', 'lng', 'updatedAt']) &&
+        hasRequiredFields(['lat', 'lng']) &&
+        data.lat is number &&
+        data.lng is number &&
+        data.lat >= -90 && data.lat <= 90 &&
+        data.lng >= -180 && data.lng <= 180 &&
+        isOptionalNullableTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users: private profile/role metadata; read-only for the owning user,
+    // writes managed exclusively via Admin SDK / Firebase Console.
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // Helpers: approximate availability & location for SOS helper matching.
+    // Readable by signed-in users; writable only by the owning helper.
+    match /helpers/{uid} {
+      allow read: if isAuthenticated();
+      allow create, update: if isOwner(uid) && isValidHelper(request.resource.data);
+      allow delete: if false;
+    }
+
+    // SOS Requests: woman creates and manages offers/cancellation;
+    // currently offered helper may accept or decline while status == 'offered'.
+    match /requests/{requestId} {
+      allow read: if isAuthenticated() && (
+        resource.data.womanId == request.auth.uid ||
+        resource.data.offeredHelperId == request.auth.uid ||
+        resource.data.acceptedHelperId == request.auth.uid
+      );
+
+      allow create: if isAuthenticated() && isValidRequestCreate(request.resource.data);
+
+      allow update: if isAuthenticated() &&
+        isValidRequest(request.resource.data) &&
+        (
+          isValidWomanRequestUpdate(request.resource.data, resource.data) ||
+          isValidHelperRequestUpdate(request.resource.data, resource.data)
+        );
+
+      allow delete: if false;
+
+      // Private exact location subcollection: strictly restricted to 'location' doc.
+      // Readable only by the woman or the currently accepted helper when status == 'accepted'.
+      match /private/{docId} {
+        allow read: if isAuthenticated() &&
+          docId == 'location' &&
+          requestExists(requestId) && (
+            getRequestData(requestId).womanId == request.auth.uid ||
+            (
+              getRequestData(requestId).status == 'accepted' &&
+              getRequestData(requestId).acceptedHelperId == request.auth.uid
+            )
+          );
+
+        allow create, update: if isAuthenticated() &&
+          docId == 'location' &&
+          canWritePrivateLocation(requestId) &&
+          isValidPrivateLocation(request.resource.data);
+
+        allow delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // Catch-All Default Deny
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
