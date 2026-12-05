@@ -38,6 +38,7 @@ import {
   setStoredLocationConsent,
   unlockWithPin,
 } from "../services/discretion";
+import { authService } from "../services/auth";
 import {
   clearOfflineSOSQueue,
   enqueueOfflineSOS,
@@ -76,6 +77,7 @@ const DEFAULT_VOICE_GUARD: VoiceGuardConfig = {
 
 const DEFAULT_STATE: AppState = {
   role: "user",
+  authSession: null,
   screen: "onboarding",
   workerTab: "dashboard",
   language: "en",
@@ -134,7 +136,8 @@ function loadState(): AppState {
     lessons: readJSON(KEYS.lessons, { completedIds: [] }),
     coachMessages: readJSON(KEYS.coach, []),
     onboarded: readJSON(KEYS.onboarded, false),
-    role: readJSON(KEYS.role, "user") || "user",
+    authSession: authService.getCurrentSession(),
+    role: readJSON(KEYS.role, "user") || authService.getCurrentSession()?.role || "user",
     screen: readJSON(KEYS.screen, "onboarding"),
     workerTab: readJSON(KEYS.workerTab, "dashboard"),
     language: readJSON(KEYS.language, "en"),
@@ -632,10 +635,63 @@ export function registerProfile(name: string, phone: string) {
 
 export function logoutDemoUser() {
   clearSOSTimers();
+  void authService.signOut();
   commit({
+    authSession: null,
     profile: null,
     subscription: { plan: "none", payments: [] },
     sosRequest: null,
+    screen: "home",
+  });
+}
+
+export async function loginWithCredentials(email: string, password: string, tryLive = true) {
+  const session = await authService.signIn(email, password, { tryLive });
+  commit({
+    authSession: session,
+    role: session.role,
+    onboarded: true,
+    screen: session.role === "user" ? "home" : session.role === "worker" ? "worker" : "admin",
+    workerTab: session.role === "worker" ? "dashboard" : state.workerTab,
+    profile:
+      session.role === "user"
+        ? {
+            name: session.name,
+            phone: state.profile?.phone || "+251 911 000 000",
+            registered: state.profile?.registered ?? false,
+            registeredAt: state.profile?.registeredAt,
+          }
+        : state.profile,
+  });
+  return session;
+}
+
+export async function loginWithSeededAccount(email: string) {
+  const session = await authService.signInSeeded(email);
+  commit({
+    authSession: session,
+    role: session.role,
+    onboarded: true,
+    screen: session.role === "user" ? "home" : session.role === "worker" ? "worker" : "admin",
+    workerTab: session.role === "worker" ? "dashboard" : state.workerTab,
+    profile:
+      session.role === "user"
+        ? {
+            name: session.name,
+            phone: state.profile?.phone || "+251 911 000 000",
+            registered: state.profile?.registered ?? false,
+            registeredAt: state.profile?.registeredAt,
+          }
+        : state.profile,
+  });
+  return session;
+}
+
+export async function signOutSession() {
+  await authService.signOut();
+  commit({
+    authSession: null,
+    role: "user",
     screen: "home",
   });
 }
@@ -805,6 +861,8 @@ function applyRouteSearchParams(searchStr: string) {
     commit({ role: "user", onboarded: true, screen: "support" });
   } else if (screenParam === "learn" || action === "learn") {
     commit({ role: "user", onboarded: true, screen: "learn" });
+  } else if (screenParam === "login" || action === "login") {
+    commit({ role: "user", onboarded: true, screen: "login" });
   }
 }
 

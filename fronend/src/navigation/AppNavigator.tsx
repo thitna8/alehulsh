@@ -1,4 +1,5 @@
 import { useAppState } from "../lib/store";
+import Login from "../components/Login";
 import OnboardingScreen from "../screens/user/OnboardingScreen";
 import HomeScreen from "../screens/user/HomeScreen";
 import SOSScreen from "../screens/user/SOSScreen";
@@ -40,6 +41,8 @@ export default function AppNavigator() {
   }
 
   switch (screen) {
+    case "login":
+      return <Login standaloneScreen />;
     case "request-status":
       return <SOSScreen />;
     case "contacts":

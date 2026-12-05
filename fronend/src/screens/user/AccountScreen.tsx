@@ -29,6 +29,7 @@ import { VOICE_LANGUAGE_LABELS } from "../../services/voiceTrigger";
 import type { PlanType, Role, VoiceLanguage } from "../../types";
 import AppHeader from "../../components/AppHeader";
 import InstallPWABanner from "../../components/InstallPWABanner";
+import Login from "../../components/Login";
 import { Button, Card, ConfirmDialog, Input, SectionTitle, StatusPill } from "../../components/kit";
 import { SimulatedBadge } from "../../components/StatusBadge";
 
@@ -63,7 +64,8 @@ function Toggle({
 }
 
 export default function AccountScreen() {
-  const { profile, subscription, settings, voiceGuard, hasPin } = useAppState();
+  const { profile, subscription, settings, voiceGuard, hasPin, authSession } = useAppState();
+  const [loginOpen, setLoginOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [name, setName] = useState(profile?.name || "");
   const [phone, setPhone] = useState(profile?.phone || "");
@@ -102,6 +104,37 @@ export default function AccountScreen() {
       <AppHeader title="Account & Privacy" subtitle="Simulated billing & discretion" />
 
       <div className="flex flex-col gap-5 px-4 py-5 sm:px-5">
+        {/* Session / Sign-In */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <SectionTitle kicker="Session" title="Sign In & Role Access" />
+            <Button
+              variant="outline"
+              className="!min-h-[34px] !px-3 !text-[12px]"
+              onClick={() => setLoginOpen(!loginOpen)}
+            >
+              {loginOpen ? "Hide Sign-In" : authSession ? "Switch Account" : "Sign In"}
+            </Button>
+          </div>
+          {!loginOpen && (
+            <Card className="flex items-center justify-between gap-3 !py-3">
+              <div className="min-w-0">
+                <p className="truncate text-[14px] font-semibold text-[#102A43]">
+                  {authSession ? `${authSession.name} (${authSession.backendRole})` : "Guest / Unauthenticated"}
+                </p>
+                <p className="truncate text-[12px] text-[#486581]">
+                  {authSession ? authSession.email : "SOS & Support work without logging in"}
+                </p>
+              </div>
+              <StatusPill
+                status={authSession ? "active" : "inactive"}
+                label={authSession ? (authSession.isDemo ? "Demo" : "Live") : "Guest"}
+              />
+            </Card>
+          )}
+          {loginOpen && <Login onSuccess={() => setLoginOpen(false)} />}
+        </section>
+
         {/* Profile */}
         <section className="space-y-2.5">
           <SectionTitle kicker="Your Details" title="Profile" />

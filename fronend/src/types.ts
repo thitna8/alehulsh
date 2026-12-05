@@ -2,8 +2,21 @@
 
 export type Role = "user" | "worker" | "admin";
 
+export interface AuthSession {
+  uid: string;
+  role: Role;
+  backendRole: "woman" | "helper" | "admin";
+  name: string;
+  email: string;
+  status: string;
+  verified: boolean;
+  isDemo: boolean;
+  token?: string;
+}
+
 export type Screen =
   | "onboarding"
+  | "login"
   | "home"
   | "request-status"
   | "contacts"
@@ -203,6 +216,7 @@ export interface FundAllocation {
 
 export interface AppState {
   role: Role | null;
+  authSession: AuthSession | null;
   screen: Screen;
   workerTab: WorkerTab;
   language: Language;

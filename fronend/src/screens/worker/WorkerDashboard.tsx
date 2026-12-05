@@ -2,8 +2,10 @@ import { useState } from "react";
 import { Power, ShieldCheck, Clock, ArrowRight, Wallet } from "lucide-react";
 import {
   setRole,
+  setScreen,
   setWorkerAvailable,
   setWorkerTab,
+  signOutSession,
   useAppState,
 } from "../../lib/store";
 import type { Role } from "../../types";
@@ -178,9 +180,31 @@ export default function WorkerDashboard() {
           )}
         </section>
 
-        {/* Quick Mobile Role Switcher */}
-        <Card className="space-y-2">
-          <p className="text-[12px] font-semibold uppercase tracking-wider text-[#627D98]">Switch Demo Role</p>
+        {/* Quick Mobile Role Switcher & Session */}
+        <Card className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <p className="text-[12px] font-semibold uppercase tracking-wider text-[#627D98]">Switch Role / Account</p>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setRole("user");
+                  setScreen("login");
+                }}
+                className="text-[12px] font-semibold text-[#1E7F74] hover:underline"
+              >
+                Sign In
+              </button>
+              <span className="text-[#D9E2EC]">·</span>
+              <button
+                type="button"
+                onClick={() => void signOutSession()}
+                className="text-[12px] font-semibold text-[#D92D20] hover:underline"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {([
               { id: "user", label: "Woman" },
