@@ -1,0 +1,9 @@
+node_modules/
+.expo/
+dist/
+.env
+.env.*
+*serviceAccount*.json
+*firebase-adminsdk*.json
+*.backup*.js
+/package-lock.json
