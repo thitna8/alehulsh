@@ -15,7 +15,7 @@ export type Screen =
   | "worker"
   | "admin";
 
-export type WorkerTab = "queue" | "active" | "earnings" | "profile";
+export type WorkerTab = "dashboard" | "incoming" | "active" | "earnings";
 
 export type AdminTab =
   | "overview"

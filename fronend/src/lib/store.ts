@@ -71,7 +71,7 @@ const DEFAULT_VOICE_GUARD: VoiceGuardConfig = {
 const DEFAULT_STATE: AppState = {
   role: "user",
   screen: "onboarding",
-  workerTab: "queue",
+  workerTab: "dashboard",
   language: "en",
   onboarded: false,
   profile: null,
@@ -124,7 +124,7 @@ function loadState(): AppState {
     onboarded: readJSON(KEYS.onboarded, false),
     role: readJSON(KEYS.role, "user") || "user",
     screen: readJSON(KEYS.screen, "onboarding"),
-    workerTab: readJSON(KEYS.workerTab, "queue"),
+    workerTab: readJSON(KEYS.workerTab, "dashboard"),
     language: readJSON(KEYS.language, "en"),
     workerQueue: readJSON(KEYS.workerQueue, INITIAL_WORKER_QUEUE),
     workerPayouts: readJSON(KEYS.workerPayouts, INITIAL_WORKER_PAYOUTS),
@@ -561,25 +561,26 @@ export function confirmArrival(id: string) {
 
 export function submitCompletion(id: string, notes: string, outcome: string) {
   const target = state.workerQueue.find((r) => r.id === id);
-  const nextPayouts = target
-    ? [
-        {
-          id: `PAY-${Date.now().toString().slice(-4)}`,
-          requestId: target.id,
-          area: target.area,
-          amount: target.paymentStatus === "Reserved" ? 100 : 0,
-          date: new Date().toISOString().slice(0, 10),
-          status: target.paymentStatus === "Reserved" ? ("Approved" as const) : ("Reserved" as const),
-        },
-        ...state.workerPayouts,
-      ]
-    : state.workerPayouts;
+  const nextPayouts =
+    target && target.paymentStatus === "Reserved"
+      ? [
+          {
+            id: `PAY-${Date.now().toString().slice(-4)}`,
+            requestId: target.id,
+            area: target.area,
+            amount: 100,
+            date: new Date().toISOString().slice(0, 10),
+            status: "Reserved" as const,
+          },
+          ...state.workerPayouts,
+        ]
+      : state.workerPayouts;
   commit({
     workerQueue: state.workerQueue.map((r) =>
       r.id === id ? { ...r, status: "completed" as const, completionNotes: notes, completionOutcome: outcome } : r
     ),
     workerPayouts: nextPayouts,
-    workerTab: "queue",
+    workerTab: "dashboard",
   });
 }
 
@@ -588,7 +589,7 @@ export function safetyCancelWorkerRequest(id: string, reason: string) {
     workerQueue: state.workerQueue.map((r) =>
       r.id === id ? { ...r, status: "safety_cancelled" as const, safetyCancelReason: reason } : r
     ),
-    workerTab: "queue",
+    workerTab: "dashboard",
   });
 }
 
@@ -611,7 +612,7 @@ export function seedWorkerRequests() {
     createdAt: Date.now(),
     status: "pending",
   };
-  commit({ workerQueue: [seeded, ...state.workerQueue], workerTab: "queue" });
+  commit({ workerQueue: [seeded, ...state.workerQueue], workerTab: "incoming" });
 }
 
 /* --- Admin Actions --- */

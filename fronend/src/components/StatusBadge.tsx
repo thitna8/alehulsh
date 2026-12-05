@@ -4,16 +4,34 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
   return <StatusPill status={status} label={label} />;
 }
 
-export function ReservationBadge({ paymentStatus, amount = 100 }: { paymentStatus: "Reserved" | "Not Reserved"; amount?: number }) {
+/**
+ * Rule #9: Binary payment reservation badge only — zero exposure of whether
+ * the woman holds a waiver, subscription tier, or financial-support eligibility.
+ */
+export function ReservationBadge({
+  paymentStatus,
+  amount = 100,
+  compact = false,
+}: {
+  paymentStatus: "Reserved" | "Not Reserved";
+  amount?: number;
+  compact?: boolean;
+}) {
   const reserved = paymentStatus === "Reserved";
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${
+      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-semibold ${
         reserved ? "bg-[#E6F4F1] text-[#1E7F74]" : "bg-[#EEF1F5] text-[#486581]"
       }`}
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${reserved ? "bg-[#1E7F74]" : "bg-[#627D98]"}`} />
-      {reserved ? `Reserved (${amount} ETB)` : "Not Reserved"}
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${reserved ? "bg-[#1E7F74]" : "bg-[#627D98]"}`} />
+      {compact
+        ? reserved
+          ? `Payment reserved (${amount} ETB)`
+          : "Payment not reserved"
+        : reserved
+        ? `Payment reserved: ${amount} ETB secured for this request`
+        : "Payment not reserved: No worker payment promised"}
     </span>
   );
 }

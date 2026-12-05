@@ -16,6 +16,7 @@ import {
   lockApp,
   logoutDemoUser,
   registerProfile,
+  setRole,
   setSettings,
   setVoiceGuard,
   setupAppPin,
@@ -24,7 +25,8 @@ import {
 } from "../../lib/store";
 import { formatNotificationPreview } from "../../services/discretion";
 import { evaluateEligibility } from "../../services/payments";
-import type { PlanType } from "../../types";
+import { VOICE_LANGUAGE_LABELS } from "../../services/voiceTrigger";
+import type { PlanType, Role, VoiceLanguage } from "../../types";
 import AppHeader from "../../components/AppHeader";
 import { Button, Card, ConfirmDialog, Input, SectionTitle, StatusPill } from "../../components/kit";
 import { SimulatedBadge } from "../../components/StatusBadge";
@@ -145,8 +147,20 @@ export default function AccountScreen() {
               />
             </div>
 
+            <div className="rounded-xl border border-[#F0D9A8] bg-[#FBF3DF] p-3 text-[12px] leading-relaxed text-[#102A43]">
+              <p className="font-bold text-[#B45309]">
+                A helper and payment are not guaranteed. Coverage depends on available funds.
+              </p>
+            </div>
+
             <div className="rounded-xl bg-[#E6F4F1] p-3 text-[12px] leading-relaxed text-[#102A43]">
-              <p className="font-semibold text-[#1E7F74]">{eligibility.statusLabel}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-[#1E7F74]">Coverage Eligibility</p>
+                <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#102A43]">
+                  {eligibility.inGracePeriod ? "Grace Period Active (7d Demo)" : eligibility.isPriorityEligible ? "Active Coverage" : "Free Tier"}
+                </span>
+              </div>
+              <p className="mt-1 font-medium text-[#102A43]">{eligibility.statusLabel}</p>
               <p className="mt-1 text-[#486581]">{eligibility.sosAlwaysFreeNotice}</p>
             </div>
 
@@ -158,7 +172,7 @@ export default function AccountScreen() {
                   full
                   onClick={() => setPayOpen(plan)}
                 >
-                  <CreditCard className="h-4 w-4" /> {plan === "monthly" ? "Monthly" : "Quarterly"} — {PRICES[plan].label}
+                  <CreditCard className="h-4 w-4" /> {plan === "monthly" ? "Monthly" : "Quarterly"} — {PRICES[plan].label} (Simulated Demo)
                 </Button>
               ))}
               {subscription.plan !== "none" && (
@@ -260,6 +274,32 @@ export default function AccountScreen() {
             checked={voiceGuard.wakeLockEnabled}
             onChange={(v) => setVoiceGuard({ wakeLockEnabled: v })}
           />
+          <Card className="space-y-2.5">
+            <p className="text-[13px] font-bold text-[#102A43]">Voice Guard Preferences</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-[12px] font-semibold text-[#486581]">Default Language</span>
+                <select
+                  value={voiceGuard.language}
+                  onChange={(e) => setVoiceGuard({ language: e.target.value as VoiceLanguage })}
+                  className="min-h-[40px] w-full rounded-xl border border-[#D9E2EC] bg-[#F8F9FA] px-3 text-[13px] text-[#102A43]"
+                >
+                  {(Object.keys(VOICE_LANGUAGE_LABELS) as VoiceLanguage[]).map((lang) => (
+                    <option key={lang} value={lang}>
+                      {VOICE_LANGUAGE_LABELS[lang]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Input
+                label="Custom Wake Phrase"
+                value={voiceGuard.customPhrase}
+                onChange={(e) => setVoiceGuard({ customPhrase: e.target.value })}
+                placeholder='e.g. "check the door"'
+                className="!min-h-[40px] !text-[13px]"
+              />
+            </div>
+          </Card>
           <Toggle
             label="5-second SOS cancel countdown"
             description="Gives 5s to cancel accidental taps (turn off for instant dispatch)"
@@ -298,6 +338,26 @@ export default function AccountScreen() {
               <LogOut className="h-4 w-4" /> Log Out Demo
             </Button>
           </div>
+
+          <Card className="space-y-2">
+            <p className="text-[12px] font-semibold uppercase tracking-wider text-[#627D98]">Switch Demo Role</p>
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                { id: "user", label: "Woman" },
+                { id: "worker", label: "Worker" },
+                { id: "admin", label: "Admin" },
+              ] as { id: Role; label: string }[]).map((r) => (
+                <Button
+                  key={r.id}
+                  variant={r.id === "user" ? "primary" : "outline"}
+                  onClick={() => setRole(r.id)}
+                  className="!min-h-[38px] !px-2 !text-[12px]"
+                >
+                  {r.label}
+                </Button>
+              ))}
+            </div>
+          </Card>
         </section>
 
         <p className="flex items-center justify-center gap-1.5 text-center text-[12px] text-[#627D98]">

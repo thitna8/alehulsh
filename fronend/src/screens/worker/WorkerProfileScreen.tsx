@@ -1,5 +1,6 @@
 import { ShieldCheck, MapPin, Award, AlertTriangle } from "lucide-react";
-import { useAppState, setWorkerAvailable } from "../../lib/store";
+import { setRole, setWorkerAvailable, useAppState } from "../../lib/store";
+import type { Role } from "../../types";
 import AppHeader from "../../components/AppHeader";
 import { Avatar, Button, Card, SectionTitle } from "../../components/kit";
 import { SimulatedBadge } from "../../components/StatusBadge";
@@ -54,6 +55,26 @@ export default function WorkerProfileScreen() {
         >
           {workerAvailable ? "Go Offline" : "Go On Call"}
         </Button>
+
+        <Card className="space-y-2">
+          <p className="text-[12px] font-semibold uppercase tracking-wider text-[#627D98]">Switch Demo Role</p>
+          <div className="grid grid-cols-3 gap-2">
+            {([
+              { id: "user", label: "Woman" },
+              { id: "worker", label: "Worker" },
+              { id: "admin", label: "Admin" },
+            ] as { id: Role; label: string }[]).map((r) => (
+              <Button
+                key={r.id}
+                variant={r.id === "worker" ? "primary" : "outline"}
+                onClick={() => setRole(r.id)}
+                className="!min-h-[38px] !px-2 !text-[12px]"
+              >
+                {r.label}
+              </Button>
+            ))}
+          </div>
+        </Card>
       </div>
     </div>
   );

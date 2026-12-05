@@ -1,4 +1,4 @@
-import { Home, Users, HeartHandshake, BookOpen, UserCircle, ClipboardList, Navigation, Wallet, ShieldCheck } from "lucide-react";
+import { Home, Users, HeartHandshake, BookOpen, UserCircle, LayoutDashboard, Inbox, Navigation, Wallet } from "lucide-react";
 import { NAV_ITEMS, WORKER_NAV_ITEMS } from "../constants";
 import { getLabels } from "../data/i18n";
 import { setScreen, setWorkerTab, useAppState } from "../lib/store";
@@ -11,14 +11,14 @@ export default function BottomNavigation() {
   if (role === "worker") {
     const iconForWorker = (tab: WorkerTab) => {
       switch (tab) {
-        case "queue":
-          return ClipboardList;
+        case "dashboard":
+          return LayoutDashboard;
+        case "incoming":
+          return Inbox;
         case "active":
           return Navigation;
         case "earnings":
           return Wallet;
-        case "profile":
-          return ShieldCheck;
       }
     };
 

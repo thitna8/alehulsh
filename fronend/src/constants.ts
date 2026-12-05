@@ -42,10 +42,10 @@ export const NAV_ITEMS: Array<{ screen: Screen; labelKey: "tabHome" | "tabContac
 ];
 
 export const WORKER_NAV_ITEMS: Array<{ tab: WorkerTab; label: string }> = [
-  { tab: "queue", label: "Queue" },
+  { tab: "dashboard", label: "Dashboard" },
+  { tab: "incoming", label: "Incoming" },
   { tab: "active", label: "Active" },
   { tab: "earnings", label: "Earnings" },
-  { tab: "profile", label: "Profile" },
 ];
 
 export const SEARCH_TIMEOUT_MS = 45_000;

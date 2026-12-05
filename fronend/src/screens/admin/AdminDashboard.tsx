@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { BRAND } from "../../constants";
 import { MONTHLY_FINANCIAL_REPORT_DEMO } from "../../data/mockData";
-import { approveWorker, suspendWorker, useAppState } from "../../lib/store";
+import { approveWorker, setRole, suspendWorker, useAppState } from "../../lib/store";
 import type { AdminTab } from "../../types";
 import { Avatar, BrandMark, Button, Card, StatusPill } from "../../components/kit";
 import { SimulatedBadge } from "../../components/StatusBadge";
@@ -120,7 +120,12 @@ export default function AdminDashboard() {
           <h1 className="font-display text-[22px] font-bold text-[#102A43]">
             {TABS.find((t) => t.id === tab)?.label}
           </h1>
-          <SimulatedBadge label="Admin Demo Data" />
+          <div className="flex items-center gap-2">
+            <SimulatedBadge label="Admin Demo Data" />
+            <Button variant="outline" className="!min-h-[34px] !px-3 !text-[12px] md:hidden" onClick={() => setRole("user")}>
+              Switch to Woman
+            </Button>
+          </div>
         </div>
 
         <div className="mt-5">

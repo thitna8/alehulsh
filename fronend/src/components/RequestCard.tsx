@@ -41,7 +41,7 @@ export default function RequestCard({
               <p className="text-[14px] font-semibold text-[#102A43]">{req.area}</p>
             </div>
             <p className="text-[13px] text-[#486581]">
-              ~{req.distanceKm} km away (simulated distance)
+              Simulated approx. distance: ~{req.distanceKm} km
             </p>
           </div>
         </div>
@@ -96,10 +96,10 @@ export default function RequestCard({
       {showSafetyCancel && onSafetyCancel && (
         <div className="space-y-2 rounded-xl border border-[#F0D9A8] bg-[#FBF3DF] p-3">
           <p className="flex items-center gap-1.5 text-[13px] font-semibold text-[#B45309]">
-            <ShieldAlert className="h-4 w-4 shrink-0" /> Worker Safety Protocol
+            <ShieldAlert className="h-4 w-4 shrink-0" /> Safety Cancellation
           </p>
-          <p className="text-[12px] leading-relaxed text-[#486581]">
-            Never enter an armed or life-threatening scene alone. Cancelling for safety immediately logs the reason and prompts 991 escalation.
+          <p className="text-[12px] leading-relaxed text-[#102A43]">
+            Never enter an unsafe situation. Cancel immediately and contact emergency services if a scene is dangerous.
           </p>
           <Input label="Safety reason" value={safetyReason} onChange={(e) => setSafetyReason(e.target.value)} />
           <div className="flex gap-2">

@@ -12,28 +12,28 @@ export default function EarningsScreen() {
 
   return (
     <div className="flex flex-col bg-[#F8F9FA]">
-      <AppHeader title="Worker Earnings" subtitle="100 ETB reserve per eligible SOS" />
+      <AppHeader title="Worker Earnings" subtitle="Simulated payout ledger" />
 
       <div className="flex flex-col gap-4 px-4 py-5 sm:px-5">
         <Card className="border-[#1E7F74]/30 bg-[#E6F4F1]">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[13px] font-bold text-[#102A43]">100 ETB Assistance Reserve Rule</p>
-            <SimulatedBadge label="All Simulated" />
+            <p className="text-[13px] font-bold text-[#102A43]">Simulated Payout Summary</p>
+            <SimulatedBadge label="Simulated" />
           </div>
           <p className="mt-1 text-[12px] leading-relaxed text-[#486581]">
-            Subscribed requests reserve 100 ETB for verified assistance completion. Free-tier SOS requests are supported via community &amp; admin funds. All figures below are local simulation data.
+            Shows payouts for requests that carried a 100 ETB payment reservation. All amounts and statuses below are local simulated demo records.
           </p>
         </Card>
 
         <div className="grid grid-cols-2 gap-3">
-          <BalanceCard title="Reserved" amountEtb={sumByStatus("Reserved")} tone="teal" subtitle="Pending completion" />
-          <BalanceCard title="Approved" amountEtb={sumByStatus("Approved")} tone="green" subtitle="Ready for payout" />
-          <BalanceCard title="Paid" amountEtb={sumByStatus("Paid")} tone="navy" subtitle="Settled (demo)" />
-          <BalanceCard title="Failed" amountEtb={sumByStatus("Failed")} tone="danger" subtitle="Retry needed" />
+          <BalanceCard title="Reserved" amountEtb={sumByStatus("Reserved")} tone="teal" subtitle="100 ETB held" />
+          <BalanceCard title="Approved" amountEtb={sumByStatus("Approved")} tone="green" subtitle="Cleared for payout" />
+          <BalanceCard title="Paid" amountEtb={sumByStatus("Paid")} tone="navy" subtitle="Settled (simulated)" />
+          <BalanceCard title="Failed Payouts" amountEtb={sumByStatus("Failed")} tone="danger" subtitle="Retry required" />
         </div>
 
         <section className="space-y-2.5">
-          <SectionTitle kicker="Weekly Ledger (Simulated)" title="Payout History" />
+          <SectionTitle kicker="Simulated History" title="Weekly Payout History" />
           <Card className="overflow-hidden !p-0">
             <ul className="divide-y divide-[#E4E7EC]">
               {workerPayouts.map((p) => (

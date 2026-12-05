@@ -8,9 +8,9 @@ import LearnScreen from "../screens/user/LearnScreen";
 import CoachScreen from "../screens/user/CoachScreen";
 import AccountScreen from "../screens/user/AccountScreen";
 import WorkerDashboard from "../screens/worker/WorkerDashboard";
+import IncomingRequestScreen from "../screens/worker/IncomingRequestScreen";
 import ActiveRequestScreen from "../screens/worker/ActiveRequestScreen";
 import EarningsScreen from "../screens/worker/EarningsScreen";
-import WorkerProfileScreen from "../screens/worker/WorkerProfileScreen";
 import AdminDashboard from "../screens/admin/AdminDashboard";
 
 export default function AppNavigator() {
@@ -22,13 +22,13 @@ export default function AppNavigator() {
 
   if (role === "worker") {
     switch (workerTab) {
+      case "incoming":
+        return <IncomingRequestScreen />;
       case "active":
         return <ActiveRequestScreen />;
       case "earnings":
         return <EarningsScreen />;
-      case "profile":
-        return <WorkerProfileScreen />;
-      case "queue":
+      case "dashboard":
       default:
         return <WorkerDashboard />;
     }

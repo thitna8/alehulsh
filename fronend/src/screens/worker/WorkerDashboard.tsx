@@ -1,45 +1,65 @@
-import { Power, ShieldCheck, Plus, CheckCircle2, Clock } from "lucide-react";
+import { useState } from "react";
+import { Power, ShieldCheck, Clock, ArrowRight, Wallet } from "lucide-react";
 import {
-  acceptWorkerRequest,
-  declineWorkerRequest,
-  seedWorkerRequests,
+  setRole,
   setWorkerAvailable,
   setWorkerTab,
   useAppState,
 } from "../../lib/store";
+import type { Role } from "../../types";
 import AppHeader from "../../components/AppHeader";
 import { Button, Card, EmptyState, SectionTitle } from "../../components/kit";
 import RequestCard from "../../components/RequestCard";
-import { SimulatedBadge } from "../../components/StatusBadge";
+import { SimulatedBadge, StatusBadge } from "../../components/StatusBadge";
 
 export default function WorkerDashboard() {
-  const { workerQueue, workerAvailable, workerPayouts } = useAppState();
+  const { workerQueue, workerAvailable, workerPayouts, adminWorkers } = useAppState();
+  const [verificationFilter, setVerificationFilter] = useState<"Verified" | "Pending Review">("Verified");
+
+  const demoWorker = adminWorkers[0];
+  const effectiveVerification =
+    demoWorker?.verified && verificationFilter === "Verified" ? "Verified" : "Pending Review";
+
   const pendingRequests = workerQueue.filter((r) => r.status === "pending");
   const activeRequest = workerQueue.find((r) => r.status === "accepted");
-  const completedCount = workerQueue.filter((r) => r.status === "completed").length;
-  const totalPaidOrApproved = workerPayouts
-    .filter((p) => p.status === "Paid" || p.status === "Approved")
+  const completedHistory = workerQueue.filter(
+    (r) => r.status === "completed" || r.status === "safety_cancelled"
+  );
+  const weeklyPayoutTotal = workerPayouts
+    .filter((p) => p.status === "Paid" || p.status === "Approved" || p.status === "Reserved")
     .reduce((acc, p) => acc + p.amount, 0);
 
   return (
     <div className="flex flex-col bg-[#F8F9FA]">
-      <AppHeader title="Worker Queue" subtitle="Assistance Worker Portal" />
+      <AppHeader title="Worker Dashboard" subtitle="Assistance Worker Portal" />
 
-      <div className="flex flex-col gap-4 px-4 py-5 sm:px-5">
-        {/* Verification + On-call header */}
+      <div className="flex flex-col gap-5 px-4 py-5 sm:px-5">
+        {/* Availability Toggle + Verification Status Badge */}
         <Card className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F4F1] px-3 py-1 text-[12px] font-semibold text-[#1E7F74]">
-                <ShieldCheck className="h-3.5 w-3.5" /> ID &amp; Training Verified
-              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setVerificationFilter(effectiveVerification === "Verified" ? "Pending Review" : "Verified")
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${
+                  effectiveVerification === "Verified"
+                    ? "bg-[#E6F4F1] text-[#1E7F74]"
+                    : "bg-[#FBF3DF] text-[#B45309]"
+                }`}
+                title="Tap to preview Verified vs Pending Review badge"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {effectiveVerification}
+              </button>
               <SimulatedBadge />
             </div>
 
             <button
               type="button"
               onClick={() => setWorkerAvailable(!workerAvailable)}
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold transition-colors ${
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold transition-colors ${
                 workerAvailable
                   ? "bg-[#E7F6EE] text-[#1B7A52]"
                   : "bg-[#EEF1F5] text-[#486581]"
@@ -50,34 +70,40 @@ export default function WorkerDashboard() {
             </button>
           </div>
 
+          {/* Today's Summary */}
           <div className="grid grid-cols-3 gap-2 border-t border-[#E4E7EC] pt-3 text-center">
             <div>
               <p className="font-display text-[18px] font-bold text-[#102A43]">{pendingRequests.length}</p>
-              <p className="text-[11px] text-[#627D98]">Pending</p>
+              <p className="text-[11px] text-[#627D98]">Incoming</p>
             </div>
             <div>
-              <p className="font-display text-[18px] font-bold text-[#1E7F74]">{completedCount}</p>
-              <p className="text-[11px] text-[#627D98]">Completed</p>
+              <p className="font-display text-[18px] font-bold text-[#1E7F74]">
+                {completedHistory.length}
+              </p>
+              <p className="text-[11px] text-[#627D98]">Completed Today</p>
             </div>
             <div>
-              <p className="font-display text-[18px] font-bold text-[#102A43]">{totalPaidOrApproved} ETB</p>
-              <p className="text-[11px] text-[#627D98]">Sim. Earnings</p>
+              <p className="font-display text-[18px] font-bold text-[#102A43]">
+                {activeRequest ? "1" : "0"}
+              </p>
+              <p className="text-[11px] text-[#627D98]">Active</p>
             </div>
           </div>
         </Card>
 
         {!workerAvailable && (
           <div className="rounded-xl border border-[#F0D9A8] bg-[#FBF3DF] px-4 py-2.5 text-[13px] text-[#B45309]">
-            You are currently offline — toggle On Call to receive simulated requests.
+            You are Offline — toggle On Call to receive incoming SOS alerts.
           </div>
         )}
 
+        {/* Active Request Quick Banner */}
         {activeRequest && (
           <Card className="flex items-center justify-between gap-3 border-[#1E7F74]/40 bg-[#E6F4F1]">
             <div className="flex items-center gap-2.5">
               <Clock className="h-5 w-5 text-[#1E7F74]" />
               <div>
-                <p className="text-[13px] font-bold text-[#102A43]">Active Request: {activeRequest.id}</p>
+                <p className="text-[13px] font-bold text-[#102A43]">Active: {activeRequest.id}</p>
                 <p className="text-[12px] text-[#486581]">{activeRequest.area}</p>
               </div>
             </div>
@@ -87,36 +113,91 @@ export default function WorkerDashboard() {
           </Card>
         )}
 
-        <div className="flex items-center justify-between">
-          <SectionTitle kicker="Dispatch" title="Incoming Queue" />
-          <Button
-            variant="outline"
-            onClick={seedWorkerRequests}
-            className="!min-h-[36px] !px-3 !text-[12px]"
-          >
-            <Plus className="h-3.5 w-3.5" /> Simulate Request
+        {/* Incoming Alert Preview */}
+        <Card className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[14px] font-bold text-[#102A43]">
+              {pendingRequests.length > 0
+                ? `${pendingRequests.length} incoming request(s) waiting`
+                : "No pending incoming requests"}
+            </p>
+            <p className="text-[12px] text-[#486581]">
+              View binary payment reservation status &amp; accept/decline.
+            </p>
+          </div>
+          <Button variant="outline" className="!min-h-[38px] !px-3 !text-[12px]" onClick={() => setWorkerTab("incoming")}>
+            Incoming <ArrowRight className="h-3.5 w-3.5" />
           </Button>
-        </div>
+        </Card>
 
-        {pendingRequests.length === 0 ? (
-          <EmptyState
-            icon={<CheckCircle2 className="h-6 w-6" />}
-            title="No pending requests"
-            body="Stay on call or tap Simulate Request to test the 100 ETB reservation & dispatch workflow."
-          />
-        ) : (
-          <ul className="space-y-3">
-            {pendingRequests.map((req) => (
-              <li key={req.id}>
-                <RequestCard
-                  req={req}
-                  onAccept={acceptWorkerRequest}
-                  onDecline={declineWorkerRequest}
-                />
-              </li>
+        {/* Weekly Payout Preview */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <SectionTitle kicker="Simulated Summary" title="Weekly Payout Preview" />
+            <button
+              type="button"
+              onClick={() => setWorkerTab("earnings")}
+              className="text-[13px] font-semibold text-[#1E7F74] hover:underline"
+            >
+              Full breakdown
+            </button>
+          </div>
+          <Card className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#EAF2FB] text-[#102A43]">
+                <Wallet className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="font-display text-[18px] font-bold text-[#102A43]">
+                  {weeklyPayoutTotal} ETB
+                </p>
+                <p className="text-[12px] text-[#486581]">Reserved, Approved &amp; Paid (Simulated)</p>
+              </div>
+            </div>
+            <StatusBadge status={workerPayouts[0]?.status || "Reserved"} />
+          </Card>
+        </section>
+
+        {/* Completed Assistance History */}
+        <section className="space-y-2.5">
+          <SectionTitle kicker="Recent Activity" title="Completed Assistance History" />
+          {completedHistory.length === 0 ? (
+            <EmptyState
+              icon={<ShieldCheck className="h-6 w-6" />}
+              title="No completed requests yet"
+              body="Completed assistance and safety-cancelled logs will appear here."
+            />
+          ) : (
+            <ul className="space-y-2.5">
+              {completedHistory.map((req) => (
+                <li key={req.id}>
+                  <RequestCard req={req} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Quick Mobile Role Switcher */}
+        <Card className="space-y-2">
+          <p className="text-[12px] font-semibold uppercase tracking-wider text-[#627D98]">Switch Demo Role</p>
+          <div className="grid grid-cols-3 gap-2">
+            {([
+              { id: "user", label: "Woman" },
+              { id: "worker", label: "Worker" },
+              { id: "admin", label: "Admin" },
+            ] as { id: Role; label: string }[]).map((r) => (
+              <Button
+                key={r.id}
+                variant={r.id === "worker" ? "primary" : "outline"}
+                onClick={() => setRole(r.id)}
+                className="!min-h-[38px] !px-2 !text-[12px]"
+              >
+                {r.label}
+              </Button>
             ))}
-          </ul>
-        )}
+          </div>
+        </Card>
       </div>
     </div>
   );
