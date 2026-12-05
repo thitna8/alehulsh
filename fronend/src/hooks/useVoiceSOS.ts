@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { VOICE_COUNTDOWN_MS } from "../constants";
 import { setVoiceGuard, triggerSOS, useAppState } from "../lib/store";
+import { getAuthToken, isLiveApiEnabled } from "../services/apiClient";
 import {
   createWebVoiceTriggerBridge,
   getSpeechRecognitionSupport,
+  verifyVoiceDistressSnippet,
+  type VoiceAiVerificationResult,
   type VoiceEngineStatus,
   type WakeWordMatch,
 } from "../services/voiceTrigger";
@@ -16,6 +19,7 @@ export function useVoiceSOS() {
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
   const [countdownRemainingMs, setCountdownRemainingMs] = useState<number>(0);
   const [matchedInfo, setMatchedInfo] = useState<(WakeWordMatch & { transcript: string }) | null>(null);
+  const [aiVerification, setAiVerification] = useState<VoiceAiVerificationResult | null>(null);
 
   const bridgeRef = useRef<ReturnType<typeof createWebVoiceTriggerBridge> | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
@@ -29,6 +33,7 @@ export function useVoiceSOS() {
     countdownDeadlineRef.current = null;
     setCountdownRemainingMs(0);
     setMatchedInfo(null);
+    setAiVerification(null);
   }, []);
 
   const startVoiceCountdown = useCallback(
@@ -56,6 +61,9 @@ export function useVoiceSOS() {
       onPhraseDetected: (payload) => {
         startVoiceCountdown(payload);
       },
+      onAiVerification: (res) => {
+        setAiVerification(res);
+      },
       onTranscript: (transcript) => {
         setLastTranscript(transcript);
       },
@@ -75,20 +83,34 @@ export function useVoiceSOS() {
     };
   }, [startVoiceCountdown, cancelVoiceCountdown]);
 
-  // Sync armed state & config into bridge
+  // Sync armed state & config (including post-trigger AI verification fn) into bridge
   useEffect(() => {
     const bridge = bridgeRef.current;
     if (!bridge) return;
+    const liveVerify =
+      isLiveApiEnabled() && getAuthToken()
+        ? verifyVoiceDistressSnippet
+        : async (payload: { language: string; transcriptHint: string }) => ({
+            verified: true,
+            distressDetected: true,
+            provider: "demo-on-device",
+            transcriptHint: payload.transcriptHint,
+          });
+
     bridge.setConfig({
       language: voiceGuard.language,
       customPhrase: voiceGuard.customPhrase,
       wakeLockEnabled: voiceGuard.wakeLockEnabled,
+      optInAiVerification: voiceGuard.optInAiVerification,
+      verifySnippetFn: liveVerify,
     });
     if (voiceGuard.armed && !bridge.isEnabled()) {
       const ok = bridge.start({
         language: voiceGuard.language,
         customPhrase: voiceGuard.customPhrase,
         wakeLockEnabled: voiceGuard.wakeLockEnabled,
+        optInAiVerification: voiceGuard.optInAiVerification,
+        verifySnippetFn: liveVerify,
       });
       if (!ok) {
         setVoiceGuard({ armed: false });
@@ -96,7 +118,13 @@ export function useVoiceSOS() {
     } else if (!voiceGuard.armed && bridge.isEnabled()) {
       bridge.stop();
     }
-  }, [voiceGuard.armed, voiceGuard.language, voiceGuard.customPhrase, voiceGuard.wakeLockEnabled]);
+  }, [
+    voiceGuard.armed,
+    voiceGuard.language,
+    voiceGuard.customPhrase,
+    voiceGuard.wakeLockEnabled,
+    voiceGuard.optInAiVerification,
+  ]);
 
   const toggleArmed = useCallback(() => {
     setVoiceGuard({ armed: !voiceGuard.armed });
@@ -117,6 +145,7 @@ export function useVoiceSOS() {
     countdownRemainingMs,
     countdownActive: countdownRemainingMs > 0,
     matchedInfo,
+    aiVerification,
     support,
     toggleArmed,
     simulatePhrase,

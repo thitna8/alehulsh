@@ -2,9 +2,15 @@ import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Plus, Pencil, Trash2, Phone, Star, ShieldAlert } from "lucide-react";
 import { useAppState, addContact, updateContact, removeContact } from "../../lib/store";
-import type { TrustedContact } from "../../types";
+import type { ContactChannel, TrustedContact } from "../../types";
 import AppHeader from "../../components/AppHeader";
 import { Button, Card, Input, ConfirmDialog, Avatar, EmptyState } from "../../components/kit";
+
+const CHANNEL_LABELS: Record<ContactChannel, string> = {
+  sms: "SMS link",
+  voice: "Voice call",
+  both: "SMS + Voice",
+};
 
 export default function ContactsScreen() {
   const { contacts } = useAppState();
@@ -15,12 +21,14 @@ export default function ContactsScreen() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [relation, setRelation] = useState("");
+  const [channel, setChannel] = useState<ContactChannel>("sms");
   const [isEmergency, setIsEmergency] = useState(true);
 
   const resetForm = () => {
     setName("");
     setPhone("");
     setRelation("");
+    setChannel("sms");
     setIsEmergency(true);
     setEditId(null);
     setFormOpen(false);
@@ -30,6 +38,7 @@ export default function ContactsScreen() {
     setName(c.name);
     setPhone(c.phone);
     setRelation(c.relation || "");
+    setChannel(c.channel || "sms");
     setIsEmergency(c.isEmergency);
     setEditId(c.id);
     setFormOpen(true);
@@ -42,6 +51,7 @@ export default function ContactsScreen() {
         name: name.trim(),
         phone: phone.trim(),
         relation: relation.trim() || undefined,
+        channel,
         isEmergency,
       });
     } else {
@@ -50,6 +60,7 @@ export default function ContactsScreen() {
         name: name.trim(),
         phone: phone.trim(),
         relation: relation.trim() || undefined,
+        channel,
         isEmergency,
       });
     }
@@ -69,7 +80,9 @@ export default function ContactsScreen() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="font-display text-[18px] font-bold text-[#102A43]">Your Trusted Circle</h1>
-            <p className="text-[13px] text-[#486581]">{contacts.length} saved on this device</p>
+            <p className="text-[13px] text-[#486581]">
+              {contacts.length} saved · Up to 5 sync for SOS tracking links
+            </p>
           </div>
           <Button
             variant="primary"
@@ -87,7 +100,7 @@ export default function ContactsScreen() {
         <div className="flex items-start gap-2.5 rounded-xl border border-[#F0D9A8] bg-[#FBF3DF]/70 px-3.5 py-2.5 text-[12px] leading-relaxed text-[#486581]">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
           <span>
-            <strong className="text-[#102A43]">Trust check:</strong> Only add people who protect your privacy and would never share your location with an unsafe person.
+            <strong className="text-[#102A43]">Trust check:</strong> Only add people who protect your privacy. During SOS, up to 5 synced contacts receive scoped tracking links (revoked automatically on cancel/complete).
           </span>
         </div>
 
@@ -104,6 +117,26 @@ export default function ContactsScreen() {
                 <Input label="Full Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Tigist Alemu" />
                 <Input label="Phone Number" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+251 9XX XXX XXX" />
                 <Input label="Relationship (optional)" value={relation} onChange={(e) => setRelation(e.target.value)} placeholder="e.g. Sister, Neighbor, Friend" />
+
+                <div>
+                  <span className="mb-1.5 block text-[13px] font-semibold text-[#102A43]">SOS Alert Channel</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["sms", "voice", "both"] as ContactChannel[]).map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => setChannel(ch)}
+                        className={`min-h-[38px] rounded-xl text-[12px] font-semibold ${
+                          channel === ch
+                            ? "bg-[#102A43] text-white"
+                            : "border border-[#D9E2EC] bg-[#F8F9FA] text-[#486581]"
+                        }`}
+                      >
+                        {CHANNEL_LABELS[ch]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <label className="flex items-center justify-between rounded-xl border border-[#D9E2EC] bg-[#F8F9FA] px-4 py-3">
                   <span className="flex items-center gap-2 text-[14px] font-semibold text-[#102A43]">
@@ -149,7 +182,8 @@ export default function ContactsScreen() {
                       {c.isEmergency && <Star className="h-3.5 w-3.5 shrink-0 fill-[#B45309] text-[#B45309]" />}
                     </p>
                     <p className="truncate text-[13px] text-[#486581]">
-                      {c.phone}{c.relation ? ` · ${c.relation}` : ""}
+                      {c.phone} · {CHANNEL_LABELS[c.channel || "sms"]}
+                      {c.relation ? ` · ${c.relation}` : ""}
                     </p>
                   </div>
 

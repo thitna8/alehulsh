@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import Shell from "./components/Shell";
-import { handleDeepLinkAction, useAppState } from "./lib/store";
+import { handleDeepLinkAction, hydrateLiveSessionData, useAppState } from "./lib/store";
 import AppNavigator from "./navigation/AppNavigator";
 import { syncDiscreetDocumentMetadata } from "./services/discretion";
 
@@ -9,6 +9,7 @@ function App() {
 
   useEffect(() => {
     handleDeepLinkAction();
+    void hydrateLiveSessionData();
   }, []);
 
   useEffect(() => {

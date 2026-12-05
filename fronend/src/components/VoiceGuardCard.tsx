@@ -21,6 +21,7 @@ export default function VoiceGuardCard() {
     countdownRemainingMs,
     countdownActive,
     matchedInfo,
+    aiVerification,
     support,
     toggleArmed,
     simulatePhrase,
@@ -98,6 +99,33 @@ export default function VoiceGuardCard() {
           />
         </div>
 
+        {/* Opt-in post-trigger acoustic distress verification */}
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-[#D9E2EC] bg-[#F8F9FA] px-3 py-2.5">
+          <span className="min-w-0">
+            <span className="block text-[12px] font-semibold text-[#102A43]">
+              Opt-in AI distress verification (post-trigger only)
+            </span>
+            <span className="block text-[11px] text-[#486581]">
+              Only sends a short ≤3s snippet to /api/voice/verify after wake-word match
+            </span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={voiceGuard.optInAiVerification}
+            onClick={() => setVoiceGuard({ optInAiVerification: !voiceGuard.optInAiVerification })}
+            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+              voiceGuard.optInAiVerification ? "bg-[#1E7F74]" : "bg-[#D9E2EC]"
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                voiceGuard.optInAiVerification ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
+          </button>
+        </label>
+
         {/* Status + instant simulated test */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F8F9FA] px-3 py-2.5">
           <div className="min-w-0 flex-1">
@@ -141,6 +169,11 @@ export default function VoiceGuardCard() {
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF3F2] px-3 py-1 text-[12px] font-semibold text-[#D92D20]">
               <ShieldCheck className="h-4 w-4" /> Wake phrase detected: "{matchedInfo?.matchedPhrase}"
             </span>
+            {aiVerification && (
+              <span className="mt-2 rounded-full bg-[#E6F4F1] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E7F74]">
+                AI Distress Check: {aiVerification.verified ? "Verified" : "Fallback active"}
+              </span>
+            )}
 
             <div className="my-5">
               <CountdownRing

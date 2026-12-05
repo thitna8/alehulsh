@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Power, ShieldCheck, Clock, ArrowRight, Wallet } from "lucide-react";
+import { Power, ShieldCheck, Clock, ArrowRight, Wallet, Bell } from "lucide-react";
 import {
   setRole,
   setScreen,
@@ -8,6 +8,8 @@ import {
   signOutSession,
   useAppState,
 } from "../../lib/store";
+import { isLiveApiEnabled } from "../../services/apiClient";
+import { registerWebPushDevice } from "../../services/requests";
 import type { Role } from "../../types";
 import AppHeader from "../../components/AppHeader";
 import { Button, Card, EmptyState, SectionTitle } from "../../components/kit";
@@ -17,6 +19,20 @@ import { SimulatedBadge, StatusBadge } from "../../components/StatusBadge";
 export default function WorkerDashboard() {
   const { workerQueue, workerAvailable, workerPayouts, adminWorkers } = useAppState();
   const [verificationFilter, setVerificationFilter] = useState<"Verified" | "Pending Review">("Verified");
+  const [pushRegisteredMsg, setPushRegisteredMsg] = useState("");
+
+  const handleRegisterPush = async () => {
+    if (!isLiveApiEnabled()) {
+      setPushRegisteredMsg("Web push token prepared locally (Demo mode)");
+      return;
+    }
+    try {
+      const res = await registerWebPushDevice();
+      setPushRegisteredMsg(`Registered (${res.platform}) for worker offer alerts`);
+    } catch {
+      setPushRegisteredMsg("Sign in with a live account to register push device");
+    }
+  };
 
   const demoWorker = adminWorkers[0];
   const effectiveVerification =
@@ -180,7 +196,23 @@ export default function WorkerDashboard() {
           )}
         </section>
 
-        {/* Quick Mobile Role Switcher & Session */}
+        {/* Quick Mobile Role Switcher & Push Device */}
+        <Card className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[#102A43]">
+              <Bell className="h-3.5 w-3.5 text-[#1E7F74]" /> Web Push Alerts
+            </span>
+            <Button
+              variant="outline"
+              className="!min-h-[32px] !px-2.5 !text-[11px]"
+              onClick={() => void handleRegisterPush()}
+            >
+              Register Device
+            </Button>
+          </div>
+          {pushRegisteredMsg && <p className="text-[11px] text-[#1E7F74]">{pushRegisteredMsg}</p>}
+        </Card>
+
         <Card className="space-y-2.5">
           <div className="flex items-center justify-between">
             <p className="text-[12px] font-semibold uppercase tracking-wider text-[#627D98]">Switch Role / Account</p>

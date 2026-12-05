@@ -3,7 +3,7 @@
  * when signed in under VITE_API_MODE="live", with local offline queueing & demo fallback.
  */
 import { DEMO_ADDIS_AREAS } from "../data/mockData";
-import type { SOSRequest, SOSStatus } from "../types";
+import type { ContactChannel, SOSRequest, SOSStatus, TrustedContact } from "../types";
 import { apiClient, openEventStream, type ApiErrorPayload, type EventStreamHandle } from "./apiClient";
 import { readJSON, storage, writeJSON } from "./storage";
 
@@ -167,6 +167,64 @@ export async function submitHelperReport(requestId: string, helperId: string, re
     helperId,
     reason,
   });
+}
+
+export async function fetchServerContacts(): Promise<TrustedContact[]> {
+  const res = await apiClient.get<{
+    contacts: Array<{ name: string; phone: string; channel?: ContactChannel }>;
+  }>("/api/contacts");
+  const list = Array.isArray(res.contacts) ? res.contacts : [];
+  return list.slice(0, 5).map((c, idx) => ({
+    id: `srv-c-${idx}-${c.phone}`,
+    name: c.name,
+    phone: c.phone,
+    channel: c.channel && ["sms", "voice", "both"].includes(c.channel) ? c.channel : "sms",
+    isEmergency: true,
+  }));
+}
+
+export async function syncServerContacts(contacts: TrustedContact[]): Promise<TrustedContact[]> {
+  const payload = contacts.slice(0, 5).map((c) => ({
+    name: c.name,
+    phone: c.phone,
+    channel: c.channel || "sms",
+  }));
+  const res = await apiClient.post<{
+    contacts: Array<{ name: string; phone: string; channel?: ContactChannel }>;
+  }>("/api/contacts", { contacts: payload });
+  const saved = Array.isArray(res.contacts) ? res.contacts : payload;
+  return saved.map((c, idx) => ({
+    id: contacts[idx]?.id || `srv-c-${idx}`,
+    name: c.name,
+    phone: c.phone,
+    relation: contacts[idx]?.relation,
+    channel: c.channel && ["sms", "voice", "both"].includes(c.channel) ? c.channel : "sms",
+    isEmergency: contacts[idx]?.isEmergency ?? true,
+  }));
+}
+
+const WEB_PUSH_TOKEN_KEY = "alehulish:webPushToken";
+
+export function getOrCreateWebPushToken(): string {
+  const existing = storage.getItem(WEB_PUSH_TOKEN_KEY);
+  if (existing) return existing;
+  const generated =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? `web-push-${crypto.randomUUID()}`
+      : `web-push-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  storage.setItem(WEB_PUSH_TOKEN_KEY, generated);
+  return generated;
+}
+
+export async function registerWebPushDevice(customPushToken?: string) {
+  const pushToken = customPushToken || getOrCreateWebPushToken();
+  return apiClient.post<{ platform: string; pushToken: string | null; updatedAt: number }>(
+    "/api/devices/register",
+    {
+      platform: "web",
+      pushToken,
+    }
+  );
 }
 
 export function resolveCurrentLocation(locationSharingEnabled: boolean): Promise<{

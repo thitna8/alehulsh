@@ -5,6 +5,7 @@
  * Ports wake-word matching from public/sos-flow.js and public/voice-sos.js.
  */
 import type { VoiceLanguage } from "../types";
+import { apiClient } from "./apiClient";
 
 export const SPEECH_LANG_CODES: Record<VoiceLanguage, string> = {
   en: "en-US",
@@ -183,8 +184,41 @@ export interface VoiceTriggerBridge {
   simulatePhrase(spokenText?: string): WakeWordMatch;
 }
 
+export interface VoiceEnrollmentPayload {
+  language: VoiceLanguage;
+  customPhrase: string;
+  optInAiVerification: boolean;
+}
+
+export interface VoiceAiVerificationResult {
+  verified: boolean;
+  confidence?: number;
+  distressDetected?: boolean;
+  provider?: string;
+  fallbackToOnDevice?: boolean;
+}
+
+export async function fetchServerVoicePhrase(): Promise<VoiceEnrollmentPayload> {
+  return apiClient.get<VoiceEnrollmentPayload>("/api/voice/phrase");
+}
+
+export async function saveServerVoicePhrase(payload: VoiceEnrollmentPayload) {
+  return apiClient.post<VoiceEnrollmentPayload & { enrolled?: boolean }>("/api/voice/phrase", payload);
+}
+
+export async function verifyVoiceDistressSnippet(payload: {
+  language: VoiceLanguage;
+  transcriptHint: string;
+  snippetAudioBase64?: string | null;
+  snippetMimeType?: string;
+  snippetMeta?: Record<string, unknown>;
+}): Promise<VoiceAiVerificationResult> {
+  return apiClient.post<VoiceAiVerificationResult>("/api/voice/verify", payload);
+}
+
 export interface VoiceListenerCallbacks {
   onPhraseDetected: (payload: WakeWordMatch & { transcript: string }) => void;
+  onAiVerification?: (result: VoiceAiVerificationResult) => void;
   onTranscript?: (transcript: string, isFinal: boolean) => void;
   onStatusChange?: (status: VoiceEngineStatus, detail: string) => void;
   onWakeLockChange?: (active: boolean) => void;
@@ -196,12 +230,96 @@ export function createWebVoiceTriggerBridge(callbacks: VoiceListenerCallbacks) {
   let restartTimer: number | null = null;
   let lastTriggerAt = 0;
   let wakeLockSentinel: { release: () => Promise<void> } | null = null;
+  let rollingAudioChunk: Blob | null = null;
+  let rollingRecorder: MediaRecorder | null = null;
+  let rollingStream: MediaStream | null = null;
 
-  let config: { language: VoiceLanguage; customPhrase: string; wakeLockEnabled: boolean } = {
+  let config: {
+    language: VoiceLanguage;
+    customPhrase: string;
+    wakeLockEnabled: boolean;
+    optInAiVerification: boolean;
+    verifySnippetFn?: ((payload: {
+      language: VoiceLanguage;
+      transcriptHint: string;
+      snippetAudioBase64?: string | null;
+      snippetMimeType?: string;
+    }) => Promise<VoiceAiVerificationResult>) | null;
+  } = {
     language: "en",
     customPhrase: "",
     wakeLockEnabled: true,
+    optInAiVerification: false,
+    verifySnippetFn: null,
   };
+
+  async function blobToBase64(blob: Blob | null): Promise<string | null> {
+    if (!blob || typeof FileReader === "undefined") return null;
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const str = String(reader.result || "");
+        const idx = str.indexOf(",");
+        resolve(idx !== -1 ? str.slice(idx + 1) : null);
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function stopRollingBuffer() {
+    rollingAudioChunk = null;
+    if (rollingRecorder && rollingRecorder.state !== "inactive") {
+      try {
+        rollingRecorder.stop();
+      } catch {
+        // Ignore stop error
+      }
+    }
+    rollingRecorder = null;
+    if (rollingStream) {
+      rollingStream.getTracks().forEach((t) => t.stop());
+      rollingStream = null;
+    }
+  }
+
+  async function startRollingBufferIfOptedIn() {
+    if (!config.optInAiVerification) return;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      return;
+    }
+    if (rollingRecorder) return;
+    try {
+      rollingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      rollingRecorder = new MediaRecorder(rollingStream);
+      rollingRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          rollingAudioChunk = e.data;
+        }
+      };
+      rollingRecorder.start(3000);
+    } catch {
+      stopRollingBuffer();
+    }
+  }
+
+  async function runOptionalPostTriggerVerify(transcript: string, match: WakeWordMatch) {
+    if (!config.optInAiVerification || typeof config.verifySnippetFn !== "function") return;
+    try {
+      const snippetAudioBase64 = await blobToBase64(rollingAudioChunk);
+      const snippetMimeType = rollingAudioChunk?.type || "audio/webm";
+      rollingAudioChunk = null;
+      const result = await config.verifySnippetFn({
+        language: match.matchedLanguage || config.language,
+        transcriptHint: transcript,
+        snippetAudioBase64,
+        snippetMimeType,
+      });
+      callbacks.onAiVerification?.(result);
+    } catch {
+      callbacks.onAiVerification?.({ verified: true, fallbackToOnDevice: true });
+    }
+  }
 
   function getActivePhraseLabel(): string {
     if (config.customPhrase.trim()) return config.customPhrase.trim();
@@ -270,6 +388,7 @@ export function createWebVoiceTriggerBridge(callbacks: VoiceListenerCallbacks) {
     lastTriggerAt = now;
 
     callbacks.onPhraseDetected({ ...match, transcript });
+    void runOptionalPostTriggerVerify(transcript, match);
     return match;
   }
 
@@ -337,6 +456,7 @@ export function createWebVoiceTriggerBridge(callbacks: VoiceListenerCallbacks) {
 
       recognition.start();
       void acquireWakeLock();
+      void startRollingBufferIfOptedIn();
       registerMediaSessionTrigger();
       return true;
     } catch (err) {
@@ -361,6 +481,7 @@ export function createWebVoiceTriggerBridge(callbacks: VoiceListenerCallbacks) {
       clearTimeout(restartTimer);
       restartTimer = null;
     }
+    stopRollingBuffer();
     if (recognition) {
       try {
         recognition.onend = null;

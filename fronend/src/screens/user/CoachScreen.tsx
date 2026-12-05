@@ -3,11 +3,12 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Send, ShieldAlert, ShieldCheck, ChevronLeft } from "lucide-react";
 import { COACH_QA, COACH_DISCLAIMER } from "../../data/content";
 import { addCoachMessage, setScreen, triggerSOS, useAppState } from "../../lib/store";
+import { apiClient, isLiveApiEnabled } from "../../services/apiClient";
 import type { CoachMessage } from "../../types";
 import AppHeader from "../../components/AppHeader";
 import { Avatar } from "../../components/kit";
 
-function findAnswer(q: string): string {
+function findOfflineAnswer(q: string): string {
   const lower = q.toLowerCase();
   const match = COACH_QA.find((qa) =>
     qa.question
@@ -21,26 +22,54 @@ function findAnswer(q: string): string {
 }
 
 export default function CoachScreen() {
-  const { coachMessages } = useAppState();
+  const { coachMessages, settings, isBrowserOnline } = useAppState();
   const reduce = useReducedMotion();
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
+  const [urgentPrompt, setUrgentPrompt] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth" });
   }, [coachMessages.length, typing, reduce]);
 
-  const send = (text: string) => {
+  const send = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     addCoachMessage({ id: `m-${Date.now()}`, role: "user", text: trimmed, timestamp: Date.now() });
     setInput("");
     setTyping(true);
+
+    const online = isBrowserOnline && !settings.offline;
+    if (online && isLiveApiEnabled()) {
+      try {
+        const res = await apiClient.post<{
+          answer: string;
+          immediateDanger?: boolean;
+        }>("/api/coach/ask", { question: trimmed });
+        setUrgentPrompt(Boolean(res.immediateDanger));
+        addCoachMessage({
+          id: `m-${Date.now() + 1}`,
+          role: "coach",
+          text: res.answer || findOfflineAnswer(trimmed),
+          timestamp: Date.now(),
+        });
+        setTyping(false);
+        return;
+      } catch {
+        // Fallback to local COACH_QA cleanly when offline or server unavailable
+      }
+    }
+
     window.setTimeout(() => {
-      addCoachMessage({ id: `m-${Date.now() + 1}`, role: "coach", text: findAnswer(trimmed), timestamp: Date.now() });
+      addCoachMessage({
+        id: `m-${Date.now() + 1}`,
+        role: "coach",
+        text: findOfflineAnswer(trimmed),
+        timestamp: Date.now(),
+      });
       setTyping(false);
-    }, 650);
+    }, 450);
   };
 
   const shownSuggestions = coachMessages.length === 0 ? COACH_QA.slice(0, 4) : [];
@@ -66,7 +95,7 @@ export default function CoachScreen() {
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
         {coachMessages.length === 0 && (
           <div className="rounded-2xl border border-[#D9E2EC] bg-white p-4 text-[14px] leading-relaxed text-[#486581] shadow-xs">
-            Hello — I'm your educational Safety Coach. Ask a question or tap a topic below. I always prioritize escape and getting help first.
+            Hello — I&apos;m your educational Safety Coach. Ask a question or tap a topic below. I always prioritize escape and getting help first.
           </div>
         )}
         <AnimatePresence initial={false}>
@@ -109,7 +138,7 @@ export default function CoachScreen() {
             <button
               key={qa.question}
               type="button"
-              onClick={() => send(qa.question)}
+              onClick={() => void send(qa.question)}
               className="shrink-0 rounded-full border border-[#D9E2EC] bg-white px-3.5 py-1.5 text-[12px] font-medium text-[#102A43] hover:bg-[#EAF2FB]"
             >
               {qa.question}
@@ -123,7 +152,7 @@ export default function CoachScreen() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            send(input);
+            void send(input);
           }}
           className="flex items-center gap-2"
         >
@@ -148,9 +177,12 @@ export default function CoachScreen() {
       <button
         type="button"
         onClick={() => void triggerSOS("manual")}
-        className="flex min-h-[48px] items-center justify-center gap-2 bg-[#D92D20] px-5 text-[14px] font-bold text-white hover:bg-[#B42318]"
+        className={`flex min-h-[48px] items-center justify-center gap-2 px-5 text-[14px] font-bold text-white ${
+          urgentPrompt ? "animate-pulse bg-[#B42318]" : "bg-[#D92D20] hover:bg-[#B42318]"
+        }`}
       >
-        <ShieldAlert className="h-4 w-4" /> Need immediate help? Trigger SOS
+        <ShieldAlert className="h-4 w-4" />
+        {urgentPrompt ? "Urgent danger detected — Trigger SOS Now" : "Need immediate help? Trigger SOS"}
       </button>
     </div>
   );

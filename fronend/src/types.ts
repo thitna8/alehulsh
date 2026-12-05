@@ -58,11 +58,14 @@ export interface Profile {
   registeredAt?: string;
 }
 
+export type ContactChannel = "sms" | "voice" | "both";
+
 export interface TrustedContact {
   id: string;
   name: string;
   phone: string;
   relation?: string;
+  channel: ContactChannel;
   isEmergency: boolean;
 }
 

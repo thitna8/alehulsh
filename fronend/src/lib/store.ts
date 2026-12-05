@@ -6,6 +6,7 @@ import type {
   Payment,
   PlanType,
   PrivateNote,
+  Role,
   SOSRequest,
   SOSStatus,
   TrustedContact,
@@ -52,15 +53,19 @@ import {
   completeLiveSOSRequest,
   createLiveSOSRequest,
   enqueueOfflineSOS,
+  fetchServerContacts,
   loadOfflineSOSQueue,
   mapServerSnapshotToStatus,
   pushLiveSOSLocation,
+  registerWebPushDevice,
   resolveCurrentLocation,
   STALE_SOS_THRESHOLD_MS,
   submitHelperReport,
+  syncServerContacts,
   watchLiveSOSRequest,
   type ServerRequestSnapshot,
 } from "../services/requests";
+import { fetchServerVoicePhrase, saveServerVoicePhrase } from "../services/voiceTrigger";
 import { readJSON, storage, writeJSON } from "../services/storage";
 
 const KEYS = {
@@ -771,21 +776,51 @@ export function clearAllHistory() {
 }
 
 /* --- Voice Guard --- */
+let voicePhraseSyncTimer: number | null = null;
+
 export function setVoiceGuard(patch: Partial<VoiceGuardConfig>) {
-  commit({ voiceGuard: { ...state.voiceGuard, ...patch } });
+  const next = { ...state.voiceGuard, ...patch };
+  commit({ voiceGuard: next });
+
+  if (
+    shouldUseLiveSos() &&
+    (typeof patch.language === "string" ||
+      typeof patch.customPhrase === "string" ||
+      typeof patch.optInAiVerification === "boolean")
+  ) {
+    if (voicePhraseSyncTimer) clearTimeout(voicePhraseSyncTimer);
+    voicePhraseSyncTimer = window.setTimeout(() => {
+      void saveServerVoicePhrase({
+        language: next.language,
+        customPhrase: next.customPhrase,
+        optInAiVerification: next.optInAiVerification,
+      }).catch(() => {});
+    }, 350);
+  }
 }
 
-/* --- Contacts --- */
+/* --- Contacts (synced up to 5 with GET/POST /api/contacts) --- */
+function syncContactsToServer(contacts: TrustedContact[]) {
+  if (!shouldUseLiveSos()) return;
+  void syncServerContacts(contacts).catch(() => {});
+}
+
 export function addContact(c: TrustedContact) {
-  commit({ contacts: [...state.contacts, c] });
+  const next = [...state.contacts, { ...c, channel: c.channel || "sms" }];
+  commit({ contacts: next });
+  syncContactsToServer(next);
 }
 
 export function updateContact(id: string, patch: Partial<TrustedContact>) {
-  commit({ contacts: state.contacts.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
+  const next = state.contacts.map((c) => (c.id === id ? { ...c, ...patch } : c));
+  commit({ contacts: next });
+  syncContactsToServer(next);
 }
 
 export function removeContact(id: string) {
-  commit({ contacts: state.contacts.filter((c) => c.id !== id) });
+  const next = state.contacts.filter((c) => c.id !== id);
+  commit({ contacts: next });
+  syncContactsToServer(next);
 }
 
 /* --- Settings & Subscription --- */
@@ -845,6 +880,40 @@ export function logoutDemoUser() {
   });
 }
 
+export async function hydrateLiveSessionData(roleOverride?: Role) {
+  if (!shouldUseLiveSos()) return;
+  const activeRole = roleOverride || state.role;
+
+  try {
+    const [remoteContacts, remoteVoice] = await Promise.all([
+      fetchServerContacts().catch(() => null),
+      fetchServerVoicePhrase().catch(() => null),
+    ]);
+    const patch: Partial<AppState> = {};
+    if (remoteContacts && remoteContacts.length > 0) {
+      patch.contacts = remoteContacts;
+    }
+    if (remoteVoice) {
+      patch.voiceGuard = {
+        ...state.voiceGuard,
+        language: remoteVoice.language || state.voiceGuard.language,
+        customPhrase: remoteVoice.customPhrase ?? state.voiceGuard.customPhrase,
+        optInAiVerification: Boolean(remoteVoice.optInAiVerification),
+      };
+    }
+    if (Object.keys(patch).length > 0) {
+      commit(patch);
+    }
+  } catch {
+    // Ignore transient hydration failures
+  }
+
+  // Register browser/PWA push token for worker alerts (or user notifications)
+  if (activeRole === "worker" || activeRole === "user") {
+    void registerWebPushDevice().catch(() => {});
+  }
+}
+
 export async function loginWithCredentials(email: string, password: string, tryLive = true) {
   const session = await authService.signIn(email, password, { tryLive });
   commit({
@@ -863,6 +932,7 @@ export async function loginWithCredentials(email: string, password: string, tryL
           }
         : state.profile,
   });
+  void hydrateLiveSessionData(session.role);
   return session;
 }
 
@@ -884,6 +954,7 @@ export async function loginWithSeededAccount(email: string) {
           }
         : state.profile,
   });
+  void hydrateLiveSessionData(session.role);
   return session;
 }
 
