@@ -4,6 +4,7 @@ import Opening from './src/Opening';
 import SosScreen from './src/SosScreen';
 import TrustedContacts from './src/TrustedContacts';
 import ContactAlert from './src/ContactAlert';
+import HomeCards from './src/HomeCards';
 import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
@@ -126,6 +127,7 @@ export default function App() {
         {tab === 'sos' && (<View>
           {req.state !== 'idle' && <ContactAlert />}
           {req.state === 'idle' ? <SosScreen req={req} onSos={sos} /> : <Button title="Close" kind="outline" onPress={() => setReq(IDLE)} />}
+          {req.state === 'idle' && <HomeCards onContacts={() => setTab('support')} onLessons={() => setTab('learn')} onSupport={() => setTab('support')} />}
         </View>)}
         {tab === 'support' && (<View>
           <Heading title="Private support" sub="Free. Nothing here alerts anyone." />
