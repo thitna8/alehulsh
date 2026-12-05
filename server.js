@@ -4,6 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createProductionSosEngine } from "./sos-engine.js";
+import { askSafetyCoach } from "./safety-coach-ai.js";
+import { createComplianceAndBillingLedger } from "./compliance-ledger.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,6 +20,7 @@ const DEFAULT_PASSWORD = process.env.TEST_PASSWORD || "Test1234!";
 const WOMAN_EMAIL = (process.env.WOMAN_EMAIL || "woman@alehulish.test").toLowerCase();
 const HELPER1_EMAIL = (process.env.HELPER1_EMAIL || "helper1@alehulish.test").toLowerCase();
 const HELPER2_EMAIL = (process.env.HELPER2_EMAIL || "helper2@alehulish.test").toLowerCase();
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "admin@alehulish.test").toLowerCase();
 
 // ============================================================================
 // In-Memory State (mirrors Firestore collections: users, helpers, requests,
@@ -32,7 +36,8 @@ const usersByEmail = new Map([
       password: DEFAULT_PASSWORD,
       name: "Test Woman",
       role: "woman",
-      status: "active"
+      status: "active",
+      verified: false
     }
   ],
   [
@@ -43,7 +48,8 @@ const usersByEmail = new Map([
       password: DEFAULT_PASSWORD,
       name: "Test Helper 1",
       role: "helper",
-      status: "active"
+      status: "active",
+      verified: true
     }
   ],
   [
@@ -54,7 +60,20 @@ const usersByEmail = new Map([
       password: DEFAULT_PASSWORD,
       name: "Test Helper 2",
       role: "helper",
-      status: "active"
+      status: "active",
+      verified: true
+    }
+  ],
+  [
+    ADMIN_EMAIL,
+    {
+      uid: "admin-1",
+      email: ADMIN_EMAIL,
+      password: DEFAULT_PASSWORD,
+      name: "Test Admin",
+      role: "admin",
+      status: "active",
+      verified: true
     }
   ]
 ]);
@@ -73,6 +92,8 @@ const helpers = new Map([
     {
       status: "available",
       location: { lat: 9.03, lng: 38.74 },
+      approved: true,
+      suspended: false,
       updatedAt: Date.now()
     }
   ],
@@ -81,6 +102,8 @@ const helpers = new Map([
     {
       status: "available",
       location: { lat: 9.1, lng: 38.8 },
+      approved: true,
+      suspended: false,
       updatedAt: Date.now()
     }
   ]
@@ -91,6 +114,24 @@ const requests = new Map();
 
 // requests/{id}/private/location
 const privateLocations = new Map();
+
+// reports/{id} and non-PII accessLogs
+const reports = new Map();
+const accessLogs = [];
+
+function recordAccessLog(event, actorUid, targetId, outcome = "ok") {
+  accessLogs.unshift({
+    id: `log-${Date.now()}-${accessLogs.length + 1}`,
+    event,
+    actorUid,
+    targetId,
+    outcome,
+    at: Date.now()
+  });
+  if (accessLogs.length > 100) {
+    accessLogs.length = 100;
+  }
+}
 
 // Active SSE watchers
 // requestWatchers: Map<requestId, Set<{ uid: string, res: http.ServerResponse }>>
@@ -156,6 +197,7 @@ function findNearestHelper(referenceLocation, excludeIds = []) {
   for (const [helperId, data] of helpers.entries()) {
     if (excluded.has(helperId)) continue;
     if (data.status !== "available") continue;
+    if (data.suspended === true || data.approved === false) continue;
     if (!data?.location || typeof data.location.lat !== "number" || typeof data.location.lng !== "number") {
       continue;
     }
@@ -168,7 +210,7 @@ function findNearestHelper(referenceLocation, excludeIds = []) {
   return best;
 }
 
-function buildOfferFields(nearestHelper, triedHelperIds) {
+function buildOfferFields(nearestHelper, triedHelperIds, offerTimeoutMs = OFFER_WINDOW_MS) {
   if (!nearestHelper) {
     return {
       status: "none",
@@ -183,7 +225,7 @@ function buildOfferFields(nearestHelper, triedHelperIds) {
     offeredHelperId: nearestHelper.helperId,
     distanceKm: nearestHelper.distanceKm,
     triedHelperIds: [...triedHelperIds, nearestHelper.helperId],
-    offerExpiresAt: Date.now() + OFFER_WINDOW_MS
+    offerExpiresAt: Date.now() + offerTimeoutMs
   };
 }
 
@@ -256,6 +298,24 @@ function notifyAllWatchersForRequest(requestId) {
   notifyOfferWatchers();
 }
 
+const engine = createProductionSosEngine({
+  helpers,
+  requests,
+  privateLocations,
+  findNearestHelper,
+  buildOfferFields,
+  validateLocation,
+  toApproxLocation,
+  notifyAllWatchersForRequest
+});
+
+const compliance = createComplianceAndBillingLedger({
+  usersByUid,
+  helpers,
+  requests,
+  recordAccessLog
+});
+
 // ============================================================================
 // HTTP Helpers
 // ============================================================================
@@ -314,6 +374,22 @@ function requireAuth(req, urlObj) {
     throw makeError(401, "unauthenticated", "Authentication required: sign in first.");
   }
   return { token, uid: sessions.get(token) };
+}
+
+function requireAdmin(req, urlObj) {
+  const auth = requireAuth(req, urlObj);
+  const user = usersByUid.get(auth.uid);
+  if (!user || user.role !== "admin") {
+    throw makeError(403, "permission-denied", "Administrator role required.");
+  }
+  return auth;
+}
+
+function ensureHelperNotSuspended(uid) {
+  const existing = helpers.get(uid);
+  if (existing && (existing.suspended === true || existing.approved === false)) {
+    throw makeError(403, "permission-denied", "Helper account is suspended or pending approval.");
+  }
 }
 
 function tryServeStatic(req, res, pathname) {
@@ -409,7 +485,8 @@ const server = http.createServer(async (req, res) => {
         uid: user.uid,
         role: user.role,
         name: user.name ?? null,
-        status: user.status ?? "active"
+        status: user.status ?? "active",
+        verified: Boolean(user.verified)
       });
       return;
     }
@@ -427,6 +504,7 @@ const server = http.createServer(async (req, res) => {
     // 3. setAvailability
     if (req.method === "POST" && pathname === "/api/helpers/availability") {
       const { uid } = requireAuth(req, urlObj);
+      ensureHelperNotSuspended(uid);
       const { status, location } = await readJsonBody(req);
 
       if (!VALID_HELPER_STATUSES.has(status)) {
@@ -437,10 +515,13 @@ const server = http.createServer(async (req, res) => {
         );
       }
 
+      const prev = helpers.get(uid);
       const approx = toApproxLocation(location);
       helpers.set(uid, {
         status,
         location: approx,
+        approved: prev ? prev.approved !== false : true,
+        suspended: prev ? prev.suspended === true : false,
         updatedAt: Date.now()
       });
 
@@ -451,25 +532,42 @@ const server = http.createServer(async (req, res) => {
     // 4. createRequest
     if (req.method === "POST" && pathname === "/api/requests") {
       const { uid } = requireAuth(req, urlObj);
-      const { location } = await readJsonBody(req);
+      const {
+        location,
+        serverManaged = false,
+        offerTimeoutMs,
+        fallbackTimeoutMs,
+        contactAlertDelayMs
+      } = await readJsonBody(req);
+      const user = usersByUid.get(uid);
 
       const exactLocation = validateLocation(location);
       const approxLocation = toApproxLocation(exactLocation);
 
       const id = crypto.randomUUID();
       const nearest = findNearestHelper(exactLocation, [uid]);
-      const offerFields = buildOfferFields(nearest, []);
+      const effectiveOfferMs = Number.isFinite(Number(offerTimeoutMs))
+        ? Math.max(20, Number(offerTimeoutMs))
+        : OFFER_WINDOW_MS;
+      const offerFields = buildOfferFields(nearest, [], effectiveOfferMs);
       const now = Date.now();
 
       const requestDoc = {
         womanId: uid,
+        womanVerified: Boolean(user?.verified),
+        serverManaged: Boolean(serverManaged),
         acceptedHelperId: null,
         declinedHelperIds: [],
+        involvedHelperIds: nearest ? [nearest.helperId] : [],
         approxLocation,
         createdAt: now,
         updatedAt: now,
         acceptedAt: null,
         cancelledAt: null,
+        completedAt: null,
+        fallbackTriggered: false,
+        fallbackTriggeredAt: null,
+        emergencyContactsAlertedAt: null,
         ...offerFields
       };
 
@@ -480,6 +578,20 @@ const server = http.createServer(async (req, res) => {
         updatedAt: now
       });
 
+      if (serverManaged) {
+        engine.startServerManagedTimers(id, {
+          offerTimeoutMs: effectiveOfferMs,
+          fallbackTimeoutMs: Number.isFinite(Number(fallbackTimeoutMs))
+            ? Math.max(20, Number(fallbackTimeoutMs))
+            : undefined,
+          contactAlertDelayMs: Number.isFinite(Number(contactAlertDelayMs))
+            ? Math.max(10, Number(contactAlertDelayMs))
+            : undefined
+        });
+      } else if (offerFields.status === "offered" && offerFields.offeredHelperId) {
+        engine.dispatchHelperOfferPush(offerFields.offeredHelperId, id, requestDoc);
+      }
+
       notifyAllWatchersForRequest(id);
 
       sendJson(res, 201, {
@@ -487,7 +599,9 @@ const server = http.createServer(async (req, res) => {
         status: offerFields.status,
         offeredHelperId: offerFields.offeredHelperId,
         distanceKm: offerFields.distanceKm,
-        triedHelperIds: offerFields.triedHelperIds
+        triedHelperIds: offerFields.triedHelperIds,
+        womanVerified: requestDoc.womanVerified,
+        serverManaged: requestDoc.serverManaged
       });
       return;
     }
@@ -520,7 +634,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Request-scoped routes: /api/requests/:id/...
-    const reqMatch = pathname.match(/^\/api\/requests\/([^/]+)(?:\/(watch|accept|decline|offer-next|cancel|location))?$/);
+    const reqMatch = pathname.match(
+      /^\/api\/requests\/([^/]+)(?:\/(watch|accept|decline|offer-next|cancel|complete|location|location\/watch))?$/
+    );
     if (reqMatch) {
       const requestId = decodeURIComponent(reqMatch[1]);
       const action = reqMatch[2] || null;
@@ -569,138 +685,196 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      // 7. acceptRequest (transactional)
+      // 7. acceptRequest (transactional + per-request lock)
       if (req.method === "POST" && action === "accept") {
         const { uid } = requireAuth(req, urlObj);
-        const data = requests.get(requestId);
-        if (!data) {
-          throw makeError(404, "not-found", "Request not found.");
-        }
-        if (data.status !== "offered" || data.offeredHelperId !== uid) {
-          throw makeError(409, "failed-precondition", "Offer is no longer active or was not offered to you.");
-        }
+        ensureHelperNotSuspended(uid);
+        const result = await engine.withRequestLock(requestId, async () => {
+          const data = requests.get(requestId);
+          if (!data) {
+            throw makeError(404, "not-found", "Request not found.");
+          }
+          if (data.status !== "offered" || data.offeredHelperId !== uid) {
+            throw makeError(409, "failed-precondition", "Offer is no longer active or was not offered to you.");
+          }
 
-        const now = Date.now();
-        data.status = "accepted";
-        data.acceptedHelperId = uid;
-        data.acceptedAt = now;
-        data.updatedAt = now;
+          const now = Date.now();
+          data.status = "accepted";
+          data.acceptedHelperId = uid;
+          data.involvedHelperIds = Array.from(new Set([...(data.involvedHelperIds || []), uid]));
+          data.acceptedAt = now;
+          data.updatedAt = now;
 
-        notifyAllWatchersForRequest(requestId);
+          engine.onRequestAccepted(requestId);
+          notifyAllWatchersForRequest(requestId);
 
-        sendJson(res, 200, {
-          id: requestId,
-          status: "accepted",
-          acceptedHelperId: uid
+          return {
+            id: requestId,
+            status: "accepted",
+            acceptedHelperId: uid
+          };
         });
+        sendJson(res, 200, result);
         return;
       }
 
-      // 8. declineRequest (transactional)
+      // 8. declineRequest (transactional + per-request lock)
       if (req.method === "POST" && action === "decline") {
         const { uid } = requireAuth(req, urlObj);
-        const data = requests.get(requestId);
-        if (!data) {
-          throw makeError(404, "not-found", "Request not found.");
-        }
-        if (data.status !== "offered" || data.offeredHelperId !== uid) {
-          throw makeError(409, "failed-precondition", "Offer is no longer active or was not offered to you.");
-        }
+        const result = await engine.withRequestLock(requestId, async () => {
+          const data = requests.get(requestId);
+          if (!data) {
+            throw makeError(404, "not-found", "Request not found.");
+          }
+          if (data.status !== "offered" || data.offeredHelperId !== uid) {
+            throw makeError(409, "failed-precondition", "Offer is no longer active or was not offered to you.");
+          }
 
-        const declinedSet = new Set(Array.isArray(data.declinedHelperIds) ? data.declinedHelperIds : []);
-        declinedSet.add(uid);
+          const declinedSet = new Set(Array.isArray(data.declinedHelperIds) ? data.declinedHelperIds : []);
+          declinedSet.add(uid);
 
-        data.status = "declined";
-        data.offeredHelperId = null;
-        data.acceptedHelperId = null;
-        data.declinedHelperIds = Array.from(declinedSet);
-        data.updatedAt = Date.now();
+          data.status = "declined";
+          data.offeredHelperId = null;
+          data.acceptedHelperId = null;
+          data.declinedHelperIds = Array.from(declinedSet);
+          data.updatedAt = Date.now();
 
-        notifyAllWatchersForRequest(requestId);
+          engine.clearOfferTimerOnly(requestId);
+          notifyAllWatchersForRequest(requestId);
 
-        sendJson(res, 200, {
-          id: requestId,
-          status: "declined"
+          if (data.serverManaged) {
+            engine.scheduleOfferRotation(requestId, 0);
+          }
+
+          return {
+            id: requestId,
+            status: "declined"
+          };
         });
+        sendJson(res, 200, result);
         return;
       }
 
-      // 9. offerNext
+      // 9. offerNext (per-request lock)
       if (req.method === "POST" && action === "offer-next") {
         const { uid } = requireAuth(req, urlObj);
         const { triedIds = [] } = await readJsonBody(req);
-        const data = requests.get(requestId);
-        if (!data) {
-          throw makeError(404, "not-found", "Request not found.");
-        }
-        if (data.womanId !== uid) {
-          throw makeError(403, "permission-denied", "Only the woman who created the request can advance offers.");
-        }
+        const result = await engine.withRequestLock(requestId, async () => {
+          const data = requests.get(requestId);
+          if (!data) {
+            throw makeError(404, "not-found", "Request not found.");
+          }
+          if (data.womanId !== uid) {
+            throw makeError(403, "permission-denied", "Only the woman who created the request can advance offers.");
+          }
 
-        if (data.status === "accepted" || data.status === "cancelled" || data.status === "completed") {
-          sendJson(res, 200, {
-            id: requestId,
-            status: data.status,
-            offeredHelperId: data.offeredHelperId ?? null,
-            distanceKm: data.distanceKm ?? null,
-            triedHelperIds: data.triedHelperIds ?? []
+          if (data.status === "accepted" || data.status === "cancelled" || data.status === "completed") {
+            return {
+              id: requestId,
+              status: data.status,
+              offeredHelperId: data.offeredHelperId ?? null,
+              distanceKm: data.distanceKm ?? null,
+              triedHelperIds: data.triedHelperIds ?? []
+            };
+          }
+
+          const mergedTried = Array.from(
+            new Set([
+              ...(Array.isArray(data.triedHelperIds) ? data.triedHelperIds : []),
+              ...(Array.isArray(data.declinedHelperIds) ? data.declinedHelperIds : []),
+              ...(Array.isArray(triedIds) ? triedIds : [])
+            ])
+          );
+
+          let referenceLocation = data.approxLocation;
+          const priv = privateLocations.get(requestId);
+          if (priv && typeof priv.lat === "number" && typeof priv.lng === "number") {
+            referenceLocation = { lat: priv.lat, lng: priv.lng };
+          }
+
+          const nearest = findNearestHelper(referenceLocation, [...mergedTried, uid]);
+          const offerFields = buildOfferFields(nearest, mergedTried);
+          const nextInvolved = nearest
+            ? Array.from(new Set([...(data.involvedHelperIds || []), nearest.helperId]))
+            : data.involvedHelperIds || [];
+
+          Object.assign(data, offerFields, {
+            involvedHelperIds: nextInvolved,
+            updatedAt: Date.now()
           });
-          return;
-        }
 
-        const mergedTried = Array.from(
-          new Set([
-            ...(Array.isArray(data.triedHelperIds) ? data.triedHelperIds : []),
-            ...(Array.isArray(data.declinedHelperIds) ? data.declinedHelperIds : []),
-            ...(Array.isArray(triedIds) ? triedIds : [])
-          ])
-        );
+          if (offerFields.status === "offered" && offerFields.offeredHelperId) {
+            engine.dispatchHelperOfferPush(offerFields.offeredHelperId, requestId, data);
+          }
 
-        let referenceLocation = data.approxLocation;
-        const priv = privateLocations.get(requestId);
-        if (priv && typeof priv.lat === "number" && typeof priv.lng === "number") {
-          referenceLocation = { lat: priv.lat, lng: priv.lng };
-        }
+          notifyAllWatchersForRequest(requestId);
 
-        const nearest = findNearestHelper(referenceLocation, [...mergedTried, uid]);
-        const offerFields = buildOfferFields(nearest, mergedTried);
-
-        Object.assign(data, offerFields, { updatedAt: Date.now() });
-
-        notifyAllWatchersForRequest(requestId);
-
-        sendJson(res, 200, {
-          id: requestId,
-          status: offerFields.status,
-          offeredHelperId: offerFields.offeredHelperId,
-          distanceKm: offerFields.distanceKm,
-          triedHelperIds: offerFields.triedHelperIds
+          return {
+            id: requestId,
+            status: offerFields.status,
+            offeredHelperId: offerFields.offeredHelperId,
+            distanceKm: offerFields.distanceKm,
+            triedHelperIds: offerFields.triedHelperIds
+          };
         });
+        sendJson(res, 200, result);
         return;
       }
 
-      // 10. cancelRequest
+      // 10. cancelRequest (per-request lock + purge exact location + revoke tracking links)
       if (req.method === "POST" && action === "cancel") {
         const { uid } = requireAuth(req, urlObj);
-        const data = requests.get(requestId);
-        if (!data) {
-          throw makeError(404, "not-found", "Request not found.");
-        }
-        if (data.womanId !== uid) {
-          throw makeError(403, "permission-denied", "Only the woman who created the request can cancel it.");
-        }
+        const result = await engine.withRequestLock(requestId, async () => {
+          const data = requests.get(requestId);
+          if (!data) {
+            throw makeError(404, "not-found", "Request not found.");
+          }
+          if (data.womanId !== uid) {
+            throw makeError(403, "permission-denied", "Only the woman who created the request can cancel it.");
+          }
 
-        const now = Date.now();
-        data.status = "cancelled";
-        data.offeredHelperId = null;
-        data.acceptedHelperId = null;
-        data.offerExpiresAt = null;
-        data.cancelledAt = now;
-        data.updatedAt = now;
+          const now = Date.now();
+          data.status = "cancelled";
+          data.offeredHelperId = null;
+          data.acceptedHelperId = null;
+          data.offerExpiresAt = null;
+          data.cancelledAt = now;
+          data.updatedAt = now;
 
-        notifyAllWatchersForRequest(requestId);
+          engine.purgeAndRevokeRequest(requestId);
+          notifyAllWatchersForRequest(requestId);
 
-        sendJson(res, 200, { id: requestId, status: "cancelled" });
+          return { id: requestId, status: "cancelled" };
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      // 10b. completeRequest (per-request lock + purge exact location + revoke tracking links)
+      if (req.method === "POST" && action === "complete") {
+        const { uid } = requireAuth(req, urlObj);
+        const result = await engine.withRequestLock(requestId, async () => {
+          const data = requests.get(requestId);
+          if (!data) {
+            throw makeError(404, "not-found", "Request not found.");
+          }
+          if (data.womanId !== uid) {
+            throw makeError(403, "permission-denied", "Only the woman who created the request can complete it.");
+          }
+
+          const now = Date.now();
+          data.status = "completed";
+          data.offeredHelperId = null;
+          data.offerExpiresAt = null;
+          data.completedAt = now;
+          data.updatedAt = now;
+
+          engine.purgeAndRevokeRequest(requestId);
+          notifyAllWatchersForRequest(requestId);
+
+          return { id: requestId, status: "completed" };
+        });
+        sendJson(res, 200, result);
         return;
       }
 
@@ -709,6 +883,7 @@ const server = http.createServer(async (req, res) => {
         const { uid } = requireAuth(req, urlObj);
         const data = requests.get(requestId);
         if (!data || !canReadPrivateLocation(data, uid)) {
+          recordAccessLog("location_read", uid, requestId, "denied");
           throw makeError(
             403,
             "permission-denied",
@@ -716,6 +891,7 @@ const server = http.createServer(async (req, res) => {
           );
         }
 
+        recordAccessLog("location_read", uid, requestId, "allowed");
         const loc = privateLocations.get(requestId);
         if (!loc) {
           sendJson(res, 200, { location: null });
@@ -731,6 +907,287 @@ const server = http.createServer(async (req, res) => {
         });
         return;
       }
+
+      // 11b. updateLocation (woman streams live GPS updates)
+      if (req.method === "POST" && action === "location") {
+        const { uid } = requireAuth(req, urlObj);
+        const { location } = await readJsonBody(req);
+        const updated = await engine.withRequestLock(requestId, async () =>
+          engine.updateLiveLocation(requestId, uid, location)
+        );
+        sendJson(res, 200, { location: updated });
+        return;
+      }
+
+      // 11c. watchLocation (SSE live exact GPS stream while status == "accepted")
+      if (req.method === "GET" && action === "location/watch") {
+        const { uid } = requireAuth(req, urlObj);
+        const data = requests.get(requestId);
+        if (!data || !canReadPrivateLocation(data, uid)) {
+          recordAccessLog("location_watch", uid, requestId, "denied");
+          throw makeError(
+            403,
+            "permission-denied",
+            "Exact location stream is restricted to the woman or currently accepted helper."
+          );
+        }
+
+        setCorsHeaders(res);
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive"
+        });
+        res.flushHeaders?.();
+
+        const removeWatcher = engine.addLocationWatcher(requestId, uid, res);
+        const loc = privateLocations.get(requestId);
+        if (loc) {
+          sendSseEvent(res, "location", {
+            lat: loc.lat,
+            lng: loc.lng,
+            updatedAt: loc.updatedAt ?? null
+          });
+        }
+
+        const heartbeat = setInterval(() => {
+          if (!res.writableEnded) res.write(": ping\n\n");
+        }, 15_000);
+
+        req.on("close", () => {
+          clearInterval(heartbeat);
+          removeWatcher();
+        });
+        return;
+      }
+    }
+
+    // 12. Report a helper (Woman submits complaint for a request she created)
+    if (req.method === "POST" && pathname === "/api/reports") {
+      const { uid } = requireAuth(req, urlObj);
+      const { requestId, helperId, reason } = await readJsonBody(req);
+      const reqDoc = requests.get(String(requestId || ""));
+      if (!reqDoc) {
+        throw makeError(404, "not-found", "Request not found.");
+      }
+      if (reqDoc.womanId !== uid) {
+        throw makeError(403, "permission-denied", "Only the woman who created the request can report a helper.");
+      }
+      const cleanHelperId = String(helperId || "").trim();
+      const involved = new Set([
+        ...(Array.isArray(reqDoc.involvedHelperIds) ? reqDoc.involvedHelperIds : []),
+        reqDoc.offeredHelperId,
+        reqDoc.acceptedHelperId
+      ].filter(Boolean));
+      if (!cleanHelperId || !involved.has(cleanHelperId)) {
+        throw makeError(400, "invalid-argument", "Helper was not involved in this request.");
+      }
+      const cleanReason = String(reason || "").trim();
+      if (!cleanReason) {
+        throw makeError(400, "invalid-argument", "Please provide a reason for the report.");
+      }
+
+      const id = crypto.randomUUID();
+      const report = {
+        id,
+        requestId: String(requestId),
+        reporterId: uid,
+        helperId: cleanHelperId,
+        reason: cleanReason.slice(0, 300),
+        status: "open",
+        resolution: null,
+        createdAt: Date.now()
+      };
+      reports.set(id, report);
+      recordAccessLog("report_filed", uid, cleanHelperId, "ok");
+
+      sendJson(res, 201, report);
+      return;
+    }
+
+    // 13. Admin: list reports and non-PII access logs (no survivor exact locations)
+    if (req.method === "GET" && pathname === "/api/admin/reports") {
+      const { uid } = requireAdmin(req, urlObj);
+      recordAccessLog("admin_reports_viewed", uid, "reports", "ok");
+      sendJson(res, 200, {
+        reports: Array.from(reports.values()).sort((a, b) => b.createdAt - a.createdAt),
+        accessLogs: accessLogs.slice(0, 30)
+      });
+      return;
+    }
+
+    // 14. Admin: list helpers and trust/approval status
+    if (req.method === "GET" && pathname === "/api/admin/helpers") {
+      requireAdmin(req, urlObj);
+      const list = Array.from(helpers.entries()).map(([helperId, data]) => {
+        const user = usersByUid.get(helperId);
+        return {
+          uid: helperId,
+          name: user?.name ?? helperId,
+          verified: Boolean(user?.verified),
+          faydaVerifiedAt: data.faydaVerifiedAt ?? null,
+          pendingApproval: data.approved !== true && data.suspended !== true,
+          status: data.status,
+          approved: data.approved !== false,
+          suspended: data.suspended === true,
+          location: data.location ?? null,
+          updatedAt: data.updatedAt ?? null
+        };
+      });
+      sendJson(res, 200, { helpers: list });
+      return;
+    }
+
+    // 15. Admin: approve or suspend a helper
+    const adminHelperMatch = pathname.match(/^\/api\/admin\/helpers\/([^/]+)\/trust$/);
+    if (req.method === "POST" && adminHelperMatch) {
+      const { uid } = requireAdmin(req, urlObj);
+      const targetUid = decodeURIComponent(adminHelperMatch[1]);
+      const data = helpers.get(targetUid);
+      if (!data) {
+        throw makeError(404, "not-found", "Helper not found.");
+      }
+      const { approved, suspended } = await readJsonBody(req);
+      if (typeof approved === "boolean") data.approved = approved;
+      if (typeof suspended === "boolean") {
+        data.suspended = suspended;
+        if (suspended) {
+          data.status = "offline";
+        }
+      }
+      data.updatedAt = Date.now();
+      recordAccessLog("helper_trust_updated", uid, targetUid, data.suspended ? "suspended" : "active");
+
+      sendJson(res, 200, {
+        uid: targetUid,
+        status: data.status,
+        approved: data.approved,
+        suspended: data.suspended
+      });
+      return;
+    }
+
+    // 16. Admin: resolve a report (suspend_helper or dismiss)
+    const adminReportMatch = pathname.match(/^\/api\/admin\/reports\/([^/]+)\/resolve$/);
+    if (req.method === "POST" && adminReportMatch) {
+      const { uid } = requireAdmin(req, urlObj);
+      const reportId = decodeURIComponent(adminReportMatch[1]);
+      const report = reports.get(reportId);
+      if (!report) {
+        throw makeError(404, "not-found", "Report not found.");
+      }
+      const { action } = await readJsonBody(req);
+      if (action !== "suspend_helper" && action !== "dismiss") {
+        throw makeError(400, "invalid-argument", "Action must be 'suspend_helper' or 'dismiss'.");
+      }
+
+      report.status = "resolved";
+      report.resolution = action;
+      report.resolvedAt = Date.now();
+      report.resolvedBy = uid;
+
+      if (action === "suspend_helper") {
+        const helperData = helpers.get(report.helperId);
+        if (helperData) {
+          helperData.suspended = true;
+          helperData.status = "offline";
+          helperData.updatedAt = Date.now();
+        }
+      }
+      recordAccessLog("report_resolved", uid, report.helperId, action);
+
+      sendJson(res, 200, report);
+      return;
+    }
+
+    // 17. Production Push/VoIP device registration
+    if (req.method === "POST" && pathname === "/api/devices/register") {
+      const { uid } = requireAuth(req, urlObj);
+      const body = await readJsonBody(req);
+      const registered = engine.registerDevice(uid, body);
+      sendJson(res, 200, registered);
+      return;
+    }
+
+    // 18. Pre-approved Emergency Contacts (for SMS / Voice auto-alert)
+    if (req.method === "POST" && pathname === "/api/contacts") {
+      const { uid } = requireAuth(req, urlObj);
+      const { contacts } = await readJsonBody(req);
+      const saved = engine.setEmergencyContacts(uid, contacts);
+      sendJson(res, 200, { contacts: saved });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/contacts") {
+      const { uid } = requireAuth(req, urlObj);
+      sendJson(res, 200, { contacts: engine.getEmergencyContacts(uid) });
+      return;
+    }
+
+    // 19. Temporary emergency-contact tracking link resolution
+    const trackMatch = pathname.match(/^\/api\/track\/([^/]+)$/);
+    if (req.method === "GET" && trackMatch) {
+      const token = decodeURIComponent(trackMatch[1]);
+      const tracking = engine.resolveTrackingToken(token);
+      sendJson(res, 200, tracking);
+      return;
+    }
+
+    // 20. Scoped dispatch log for current user's push/SMS alerts
+    if (req.method === "GET" && pathname === "/api/dispatches") {
+      const { uid } = requireAuth(req, urlObj);
+      const items = engine
+        .getDispatchLog()
+        .filter((d) => d.recipientUid === uid || d.womanId === uid);
+      sendJson(res, 200, { dispatches: items });
+      return;
+    }
+
+    // 21. Encrypted Voice Phrase Enrollment (never stores raw continuous audio)
+    if (req.method === "POST" && pathname === "/api/voice/phrase") {
+      const { uid } = requireAuth(req, urlObj);
+      const body = await readJsonBody(req);
+      const enrolled = engine.enrollVoicePhrase(uid, body);
+      sendJson(res, 200, enrolled);
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/voice/phrase") {
+      const { uid } = requireAuth(req, urlObj);
+      sendJson(res, 200, engine.getVoiceEnrollment(uid));
+      return;
+    }
+
+    // 22. Optional Opt-In Backend AI Verification & Acoustic Distress Check
+    if (req.method === "POST" && pathname === "/api/voice/verify") {
+      const { uid } = requireAuth(req, urlObj);
+      const body = await readJsonBody(req);
+      const verified = await engine.verifyVoiceSnippet(uid, body);
+      sendJson(res, 200, verified);
+      return;
+    }
+
+    // 23. Ephemeral Safety Coach AI (RAG over vetted content, zero server chat storage)
+    if (req.method === "POST" && pathname === "/api/coach/ask") {
+      const { question } = await readJsonBody(req);
+      const reply = await askSafetyCoach({ question });
+      sendJson(res, 200, reply);
+      return;
+    }
+
+    // 24. Fayda National ID Verification (explicit consent required; helpers still need admin approval)
+    if (req.method === "POST" && pathname === "/api/fayda/verify") {
+      const { uid } = requireAuth(req, urlObj);
+      const body = await readJsonBody(req);
+      const result = compliance.verifyWithFayda(uid, body);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    // 25. Proclamation 1321/2024 Compliance Summary
+    if (req.method === "GET" && pathname === "/api/compliance") {
+      sendJson(res, 200, compliance.getComplianceStatus());
+      return;
     }
 
     // Static assets (backend.local.js or ./public/*)
@@ -799,4 +1256,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   });
 }
 
-export { server };
+export { server, engine, compliance };

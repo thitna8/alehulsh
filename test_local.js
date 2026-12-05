@@ -5,11 +5,16 @@ import backendDefault, {
   createRequest,
   declineRequest,
   getLocation,
+  listHelpersAdmin,
+  listReports,
   offerNext,
+  reportHelper,
+  resolveReport,
   setAvailability,
   setServerUrl,
   signIn,
   signOutUser,
+  updateHelperTrust,
   watchOffers,
   watchRequest
 } from "./backend.local.js";
@@ -19,6 +24,7 @@ const PASSWORD = process.env.TEST_PASSWORD || "Test1234!";
 const WOMAN_EMAIL = process.env.WOMAN_EMAIL || "woman@alehulish.test";
 const HELPER1_EMAIL = process.env.HELPER1_EMAIL || "helper1@alehulish.test";
 const HELPER2_EMAIL = process.env.HELPER2_EMAIL || "helper2@alehulish.test";
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@alehulish.test";
 
 const WOMAN_EXACT_LOCATION = { lat: 9.0312, lng: 38.7415 };
 const HELPER1_LOCATION = { lat: 9.03, lng: 38.74 };
@@ -239,7 +245,55 @@ async function runTests() {
     unsubLiveOffers();
     await signOutUser();
 
-    console.log("\nALL 6 LOCAL BACKEND & PRIVACY TESTS PASSED!");
+    // Test 7: Report Helper -> Admin suspends -> Admin blocked from survivor exact location
+    console.log("\nTest 7: Report helper, admin suspension, and admin survivor-privacy boundary");
+    await signIn(WOMAN_EMAIL, PASSWORD);
+    const report = await reportHelper(req3.id, h1.uid, "Unsafe behavior");
+    assert.equal(report.status, "open");
+    assert.equal(report.helperId, h1.uid);
+    console.log(`  [PASS] Woman reported ${h1.uid} for request ${req3.id}`);
+    await signOutUser();
+
+    // Non-admin cannot access admin endpoints
+    await signIn(HELPER2_EMAIL, PASSWORD);
+    await expectRejected(listReports(), "helper2 reading admin reports");
+    await signOutUser();
+
+    // Admin reviews report, suspends helper1, and STILL cannot read survivor exact location
+    const adminUser = await signIn(ADMIN_EMAIL, PASSWORD);
+    assert.equal(adminUser.role, "admin");
+    await expectRejected(getLocation(req3.id), "admin reading survivor exact location");
+
+    const { reports: adminReports, accessLogs } = await listReports();
+    assert.ok(adminReports.some((r) => r.id === report.id));
+    assert.ok(accessLogs.length >= 1);
+
+    const resolved = await resolveReport(report.id, "suspend_helper");
+    assert.equal(resolved.status, "resolved");
+    const helpersAdmin = await listHelpersAdmin();
+    const suspendedH1 = helpersAdmin.find((h) => h.uid === h1.uid);
+    assert.equal(suspendedH1?.suspended, true);
+    console.log(`  [PASS] Admin suspended ${h1.uid} and verified zero access to survivor exact location`);
+    await signOutUser();
+
+    // Suspended helper1 cannot mark available and is skipped in new SOS requests
+    await signIn(HELPER1_EMAIL, PASSWORD);
+    await expectRejected(setAvailability("available", HELPER1_LOCATION), "suspended helper1 setting available");
+    await signOutUser();
+
+    await signIn(WOMAN_EMAIL, PASSWORD);
+    const req5 = await createRequest(WOMAN_EXACT_LOCATION);
+    assert.equal(req5.offeredHelperId, h2.uid, "Suspended helper1 must be skipped in favor of helper2");
+    await cancelRequest(req5.id);
+    await signOutUser();
+    console.log(`  [PASS] Suspended helper1 skipped; request offered to ${h2.uid}`);
+
+    // Reinstate helper1 so server state stays clean
+    await signIn(ADMIN_EMAIL, PASSWORD);
+    await updateHelperTrust(h1.uid, { suspended: false });
+    await signOutUser();
+
+    console.log("\nALL 7 LOCAL BACKEND & PRIVACY TESTS PASSED!");
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));

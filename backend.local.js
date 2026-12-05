@@ -196,14 +196,16 @@ export async function signIn(email, password) {
     uid: result.uid,
     role: result.role,
     name: result.name ?? null,
-    status: result.status ?? "active"
+    status: result.status ?? "active",
+    verified: Boolean(result.verified)
   };
 
   return {
     uid: currentSession.uid,
     role: currentSession.role,
     name: currentSession.name,
-    status: currentSession.status
+    status: currentSession.status,
+    verified: currentSession.verified
   };
 }
 
@@ -245,13 +247,13 @@ export async function setAvailability(status, location) {
 /**
  * Create a new SOS request, store exact location privately, and offer to nearest available helper.
  */
-export async function createRequest(location) {
+export async function createRequest(location, options = {}) {
   requireSession();
   validateLocation(location);
 
   return apiRequest("/api/requests", {
     method: "POST",
-    body: { location }
+    body: { location, ...options }
   });
 }
 
@@ -331,6 +333,190 @@ export async function getLocation(id) {
   return res.location ?? null;
 }
 
+/**
+ * Report a helper involved in a woman's SOS request.
+ */
+export async function reportHelper(requestId, helperId, reason) {
+  requireSession();
+  return apiRequest("/api/reports", {
+    method: "POST",
+    body: { requestId, helperId, reason }
+  });
+}
+
+/**
+ * Admin: list safety reports and non-PII access logs.
+ */
+export async function listReports() {
+  requireSession();
+  return apiRequest("/api/admin/reports", { method: "GET" });
+}
+
+/**
+ * Admin: list registered helpers and their approval/suspension state.
+ */
+export async function listHelpersAdmin() {
+  requireSession();
+  const res = await apiRequest("/api/admin/helpers", { method: "GET" });
+  return res.helpers ?? [];
+}
+
+/**
+ * Admin: approve or suspend a helper.
+ */
+export async function updateHelperTrust(helperId, { approved, suspended }) {
+  requireSession();
+  return apiRequest(`/api/admin/helpers/${encodeURIComponent(helperId)}/trust`, {
+    method: "POST",
+    body: { approved, suspended }
+  });
+}
+
+/**
+ * Admin: resolve a report by suspending the helper or dismissing.
+ */
+export async function resolveReport(reportId, action) {
+  requireSession();
+  return apiRequest(`/api/admin/reports/${encodeURIComponent(reportId)}/resolve`, {
+    method: "POST",
+    body: { action }
+  });
+}
+
+/**
+ * Stream updated exact coordinates while the SOS request is active.
+ */
+export async function updateLocation(id, location) {
+  requireSession();
+  validateLocation(location);
+  const res = await apiRequest(`/api/requests/${encodeURIComponent(id)}/location`, {
+    method: "POST",
+    body: { location }
+  });
+  return res.location;
+}
+
+/**
+ * Subscribe to live exact GPS updates (allowed only for woman or accepted helper).
+ */
+export function watchLocation(id, callback, onError) {
+  requireSession();
+  return subscribeSse(
+    `/api/requests/${encodeURIComponent(id)}/location/watch`,
+    "location",
+    callback,
+    onError
+  );
+}
+
+/**
+ * Mark an accepted SOS request completed and purge exact location + tracking links.
+ */
+export async function completeRequest(id) {
+  requireSession();
+  return apiRequest(`/api/requests/${encodeURIComponent(id)}/complete`, {
+    method: "POST",
+    body: {}
+  });
+}
+
+/**
+ * Register a device push / VoIP token for background SOS wake-up alerts.
+ */
+export async function registerDevice(device) {
+  requireSession();
+  return apiRequest("/api/devices/register", {
+    method: "POST",
+    body: device
+  });
+}
+
+/**
+ * Save pre-approved emergency contacts for SMS / Voice auto-alert.
+ */
+export async function setEmergencyContacts(contacts) {
+  requireSession();
+  const res = await apiRequest("/api/contacts", {
+    method: "POST",
+    body: { contacts }
+  });
+  return res.contacts ?? [];
+}
+
+/**
+ * Read pre-approved emergency contacts.
+ */
+export async function getEmergencyContacts() {
+  requireSession();
+  const res = await apiRequest("/api/contacts", { method: "GET" });
+  return res.contacts ?? [];
+}
+
+/**
+ * Read push/SMS/Voice dispatches scoped to the signed-in user.
+ */
+export async function getDispatches() {
+  requireSession();
+  const res = await apiRequest("/api/dispatches", { method: "GET" });
+  return res.dispatches ?? [];
+}
+
+/**
+ * Enroll an encrypted multilingual / custom voice trigger phrase (never uploads raw audio).
+ */
+export async function enrollVoicePhrase({ language, customPhrase, optInAiVerification }) {
+  requireSession();
+  return apiRequest("/api/voice/phrase", {
+    method: "POST",
+    body: { language, customPhrase, optInAiVerification }
+  });
+}
+
+/**
+ * Read decrypted voice phrase enrollment config for the signed-in user.
+ */
+export async function getVoiceEnrollment() {
+  requireSession();
+  return apiRequest("/api/voice/phrase", { method: "GET" });
+}
+
+/**
+ * Optional opt-in backend AI acoustic distress verification for a short buffered snippet.
+ */
+export async function verifyVoiceSnippet(payload) {
+  requireSession();
+  return apiRequest("/api/voice/verify", {
+    method: "POST",
+    body: payload
+  });
+}
+
+/**
+ * Ask the ephemeral Safety Coach AI (no auth required, zero server persistence).
+ */
+export async function askSafetyCoach(question) {
+  return apiRequest("/api/coach/ask", {
+    method: "POST",
+    body: { question },
+    auth: false
+  });
+}
+
+/**
+ * Verify identity via Fayda National ID with explicit user consent.
+ */
+export async function verifyWithFayda({ consentGranted, faydaAuthCode, faydaFan }) {
+  requireSession();
+  return apiRequest("/api/fayda/verify", {
+    method: "POST",
+    body: { consentGranted, faydaAuthCode, faydaFan }
+  });
+}
+
+export async function getComplianceStatus() {
+  return apiRequest("/api/compliance", { method: "GET", auth: false });
+}
+
 export default {
   signIn,
   signOutUser,
@@ -342,5 +528,23 @@ export default {
   declineRequest,
   offerNext,
   cancelRequest,
-  getLocation
+  completeRequest,
+  getLocation,
+  updateLocation,
+  watchLocation,
+  registerDevice,
+  setEmergencyContacts,
+  getEmergencyContacts,
+  getDispatches,
+  enrollVoicePhrase,
+  getVoiceEnrollment,
+  verifyVoiceSnippet,
+  askSafetyCoach,
+  verifyWithFayda,
+  getComplianceStatus,
+  reportHelper,
+  listReports,
+  listHelpersAdmin,
+  updateHelperTrust,
+  resolveReport
 };

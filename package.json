@@ -9,7 +9,12 @@
     "local:server": "node server.js",
     "test:local": "node test_local.js",
     "test:flow": "node test_sos_flow.js",
-    "test:non-sos": "node test_non_sos.js"
+    "test:non-sos": "node test_non_sos.js",
+    "test:runthrough": "node test_full_runthrough.js",
+    "test:prod": "node test_production_engine.js",
+    "test:voice": "node test_voice_ai.js",
+    "test:coach": "node test_safety_coach.js",
+    "test:compliance": "node test_compliance.js"
   },
   "keywords": [],
   "author": "",

@@ -14,6 +14,7 @@ import {
   createDiscretionController,
   createMemoryStorage
 } from "./public/discretion.js";
+import { getLabels } from "./public/i18n.js";
 
 console.log("=== Alehulish Non-SOS Verification (DV Support, Discretion & Safety Coach) ===");
 
@@ -85,11 +86,25 @@ try {
   assert.match(PRIVATE_RECORDING_DISCLAIMER, /Court acceptance is not promised/i);
   assert.equal(discretion.listRecordings().length, 1);
 
-  const cleared = discretion.clearHistory();
+  // Verify private notes and location consent persist across controller reload
+  assert.equal(discretion.hasLocationConsent(), false);
+  discretion.setLocationConsent(true);
+  const reloadedDiscretion = createDiscretionController(storage);
+  assert.equal(reloadedDiscretion.listRecordings().length, 1);
+  assert.equal(reloadedDiscretion.hasLocationConsent(), true);
+
+  const cleared = reloadedDiscretion.clearHistory();
   assert.equal(cleared.clearedRecordings, 1);
-  assert.equal(discretion.hasPin(), false);
-  assert.equal(discretion.listRecordings().length, 0);
-  console.log("  [PASS] App lock, neutral notifications, private manual recording, and history clear verified");
+  assert.equal(reloadedDiscretion.hasPin(), false);
+  assert.equal(reloadedDiscretion.hasLocationConsent(), false);
+  assert.equal(reloadedDiscretion.listRecordings().length, 0);
+  console.log("  [PASS] App lock, neutral notifications, persisted notes, location consent, and history clear verified");
+
+  // 6b. Amharic & English bilingual labels
+  const amLabels = getLabels("am");
+  assert.ok(/[\u1200-\u137F]/.test(amLabels.sendSosBtn), "Amharic labels should contain Ethiopic script");
+  assert.ok(/[\u1200-\u137F]/.test(amLabels.quickExitBtn));
+  console.log("  [PASS] Bilingual English/Amharic safety labels verified");
 
   // 7. Safety Lessons (5 prepared topics, escape/help first, no fighting techniques)
   assert.match(SAFETY_LESSONS_GUARDRAILS.disclaimer, /no fighting techniques/i);

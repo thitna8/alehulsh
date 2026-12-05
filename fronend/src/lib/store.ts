@@ -1,0 +1,590 @@
+import { useSyncExternalStore } from "react";
+import type {
+  AppState,
+  CoachMessage,
+  Language,
+  Payment,
+  PlanType,
+  PrivateNote,
+  SOSRequest,
+  TrustedContact,
+  VoiceGuardConfig,
+  WorkerRequest,
+  WorkerTab,
+} from "../types";
+import { ACCEPT_DELAY_MS, SEARCH_TIMEOUT_MS } from "../constants";
+import {
+  DEMO_ADDIS_AREAS,
+  INITIAL_ADMIN_APPEALS,
+  INITIAL_ADMIN_PAYMENTS,
+  INITIAL_ADMIN_REVIEWS,
+  INITIAL_ADMIN_WORKERS,
+  INITIAL_FUND_ALLOCATIONS,
+  INITIAL_WORKER_PAYOUTS,
+  INITIAL_WORKER_QUEUE,
+} from "../data/mockData";
+import {
+  clearDiscretionStorage,
+  getNeutralNotifications,
+  getStoredLocationConsent,
+  hasAppPin,
+  isAppLocked,
+  loadPrivateNotes,
+  lockWithPin,
+  removeAppPin,
+  savePrivateNotes,
+  setAppPin as savePinStorage,
+  setNeutralNotificationsPref,
+  setStoredLocationConsent,
+  unlockWithPin,
+} from "../services/discretion";
+import { resolveCurrentLocation } from "../services/requests";
+import { readJSON, storage, writeJSON } from "../services/storage";
+
+const KEYS = {
+  profile: "alehulish:profile",
+  contacts: "alehulish:contacts",
+  subscription: "alehulish:subscription",
+  settings: "alehulish:settings",
+  voiceGuard: "alehulish:voiceGuard",
+  sos: "alehulish:sos",
+  lessons: "alehulish:lessons",
+  coach: "alehulish:coach",
+  onboarded: "alehulish:onboarded",
+  role: "alehulish:role",
+  screen: "alehulish:screen",
+  workerTab: "alehulish:workerTab",
+  language: "alehulish:language",
+  workerQueue: "alehulish:workerQueue",
+  workerPayouts: "alehulish:workerPayouts",
+  workerAvailable: "alehulish:workerAvailable",
+};
+
+const DEFAULT_VOICE_GUARD: VoiceGuardConfig = {
+  armed: false,
+  language: "en",
+  customPhrase: "",
+  optInAiVerification: false,
+  wakeLockEnabled: true,
+};
+
+const DEFAULT_STATE: AppState = {
+  role: "user",
+  screen: "onboarding",
+  workerTab: "queue",
+  language: "en",
+  onboarded: false,
+  profile: null,
+  contacts: [],
+  subscription: { plan: "none", payments: [] },
+  settings: {
+    offline: false,
+    locationSharing: true,
+    discreetMode: false,
+    noWorkersDemo: false,
+    neutralNotifications: true,
+  },
+  voiceGuard: DEFAULT_VOICE_GUARD,
+  privateNotes: [],
+  locationConsent: false,
+  locked: false,
+  hasPin: false,
+  sosRequest: null,
+  workerQueue: INITIAL_WORKER_QUEUE,
+  workerPayouts: INITIAL_WORKER_PAYOUTS,
+  workerAvailable: true,
+  lessons: { completedIds: [] },
+  coachMessages: [],
+  adminWorkers: INITIAL_ADMIN_WORKERS,
+  adminPayments: INITIAL_ADMIN_PAYMENTS,
+  adminAppeals: INITIAL_ADMIN_APPEALS,
+  adminReviews: INITIAL_ADMIN_REVIEWS,
+  fundAllocations: INITIAL_FUND_ALLOCATIONS,
+  quickExit: false,
+};
+
+function loadState(): AppState {
+  const neutralNotifications = getNeutralNotifications();
+  const savedSettings = readJSON(KEYS.settings, DEFAULT_STATE.settings);
+  return {
+    ...DEFAULT_STATE,
+    profile: readJSON(KEYS.profile, null),
+    contacts: readJSON(KEYS.contacts, []),
+    subscription: readJSON(KEYS.subscription, DEFAULT_STATE.subscription),
+    settings: { ...DEFAULT_STATE.settings, ...savedSettings, neutralNotifications },
+    voiceGuard: { ...DEFAULT_VOICE_GUARD, ...readJSON(KEYS.voiceGuard, DEFAULT_VOICE_GUARD), armed: false },
+    privateNotes: loadPrivateNotes(),
+    locationConsent: getStoredLocationConsent(),
+    locked: isAppLocked(),
+    hasPin: hasAppPin(),
+    sosRequest: readJSON(KEYS.sos, null),
+    lessons: readJSON(KEYS.lessons, { completedIds: [] }),
+    coachMessages: readJSON(KEYS.coach, []),
+    onboarded: readJSON(KEYS.onboarded, false),
+    role: readJSON(KEYS.role, "user") || "user",
+    screen: readJSON(KEYS.screen, "onboarding"),
+    workerTab: readJSON(KEYS.workerTab, "queue"),
+    language: readJSON(KEYS.language, "en"),
+    workerQueue: readJSON(KEYS.workerQueue, INITIAL_WORKER_QUEUE),
+    workerPayouts: readJSON(KEYS.workerPayouts, INITIAL_WORKER_PAYOUTS),
+    workerAvailable: readJSON(KEYS.workerAvailable, true),
+  };
+}
+
+let state: AppState = loadState();
+const listeners = new Set<() => void>();
+
+function notify() {
+  for (const l of listeners) l();
+}
+
+function persist() {
+  writeJSON(KEYS.profile, state.profile);
+  writeJSON(KEYS.contacts, state.contacts);
+  writeJSON(KEYS.subscription, state.subscription);
+  writeJSON(KEYS.settings, state.settings);
+  writeJSON(KEYS.voiceGuard, state.voiceGuard);
+  writeJSON(KEYS.sos, state.sosRequest);
+  writeJSON(KEYS.lessons, state.lessons);
+  writeJSON(KEYS.coach, state.coachMessages);
+  writeJSON(KEYS.onboarded, state.onboarded);
+  writeJSON(KEYS.role, state.role);
+  writeJSON(KEYS.screen, state.screen);
+  writeJSON(KEYS.workerTab, state.workerTab);
+  writeJSON(KEYS.language, state.language);
+  writeJSON(KEYS.workerQueue, state.workerQueue);
+  writeJSON(KEYS.workerPayouts, state.workerPayouts);
+  writeJSON(KEYS.workerAvailable, state.workerAvailable);
+}
+
+function commit(patch: Partial<AppState>) {
+  state = { ...state, ...patch };
+  persist();
+  notify();
+}
+
+/* --- SOS state machine --- */
+let sosTimer: number | null = null;
+let submitTimer: number | null = null;
+
+function clearSOSTimers() {
+  if (sosTimer) {
+    clearTimeout(sosTimer);
+    sosTimer = null;
+  }
+  if (submitTimer) {
+    clearTimeout(submitTimer);
+    submitTimer = null;
+  }
+}
+
+function startSOSSearch() {
+  if (sosTimer) clearTimeout(sosTimer);
+  const st = state.settings;
+  if (st.noWorkersDemo) {
+    sosTimer = window.setTimeout(() => {
+      if (!state.sosRequest || state.sosRequest.status === "cancelled") return;
+      commit({ sosRequest: { ...state.sosRequest, status: "none_available" } });
+    }, SEARCH_TIMEOUT_MS);
+  } else {
+    sosTimer = window.setTimeout(() => {
+      if (!state.sosRequest || state.sosRequest.status === "cancelled") return;
+      commit({
+        sosRequest: {
+          ...state.sosRequest,
+          status: "accepted",
+          acceptedAt: Date.now(),
+          workerName: "Marta Bekele",
+          workerEta: 6,
+        },
+      });
+    }, ACCEPT_DELAY_MS);
+  }
+}
+
+export async function triggerSOS(source: "manual" | "voice" | "shortcut" = "manual") {
+  clearSOSTimers();
+  const fallback = DEMO_ADDIS_AREAS[0];
+  const initialReq: SOSRequest = {
+    id: `SOS-${Date.now().toString().slice(-5)}`,
+    status: "submitted",
+    createdAt: Date.now(),
+    area: fallback.name,
+    address: fallback.address,
+    lat: fallback.lat,
+    lng: fallback.lng,
+    triggerSource: source,
+  };
+  commit({ role: "user", onboarded: true, sosRequest: initialReq, screen: "request-status" });
+
+  // Resolve GPS gently in background if consent & locationSharing enabled
+  const resolved = await resolveCurrentLocation(state.settings.locationSharing);
+  if (state.sosRequest && state.sosRequest.id === initialReq.id && state.sosRequest.status !== "cancelled") {
+    commit({
+      sosRequest: {
+        ...state.sosRequest,
+        area: resolved.area,
+        address: resolved.address,
+        lat: resolved.lat,
+        lng: resolved.lng,
+      },
+    });
+  }
+
+  submitTimer = window.setTimeout(() => {
+    if (!state.sosRequest || state.sosRequest.id !== initialReq.id || state.sosRequest.status === "cancelled") return;
+    commit({ sosRequest: { ...state.sosRequest, status: "searching" } });
+    startSOSSearch();
+  }, 1500);
+}
+
+export function cancelSOS() {
+  clearSOSTimers();
+  if (!state.sosRequest) return;
+  commit({ sosRequest: { ...state.sosRequest, status: "cancelled" } });
+}
+
+export function resetSOS() {
+  clearSOSTimers();
+  commit({ sosRequest: null, screen: "home" });
+}
+
+export function completeSOS() {
+  clearSOSTimers();
+  if (!state.sosRequest) return;
+  commit({ sosRequest: { ...state.sosRequest, status: "completed", completedAt: Date.now() } });
+}
+
+/* --- Actions --- */
+export function setRole(role: AppState["role"]) {
+  commit({
+    role,
+    screen: role === "user" ? (state.onboarded ? "home" : "onboarding") : role === "worker" ? "worker" : "admin",
+  });
+}
+
+export function setScreen(screen: AppState["screen"]) {
+  commit({ screen });
+}
+
+export function setWorkerTab(workerTab: WorkerTab) {
+  commit({ workerTab });
+}
+
+export function setLanguage(language: Language) {
+  commit({ language });
+}
+
+export function setOnboarded() {
+  commit({ onboarded: true, screen: "home" });
+}
+
+export function setProfile(profile: AppState["profile"]) {
+  commit({ profile });
+}
+
+export function setQuickExit(v: boolean) {
+  commit({ quickExit: v });
+}
+
+export function setLocationConsent(accepted: boolean) {
+  setStoredLocationConsent(accepted);
+  commit({ locationConsent: accepted });
+}
+
+/* --- PIN Lock & Discretion --- */
+export function setupAppPin(pin: string) {
+  savePinStorage(pin);
+  commit({ hasPin: true, locked: false });
+}
+
+export function lockApp(): boolean {
+  if (!hasAppPin()) return false;
+  lockWithPin();
+  commit({ locked: true });
+  return true;
+}
+
+export function unlockApp(pin: string): boolean {
+  const ok = unlockWithPin(pin);
+  if (ok) commit({ locked: false });
+  return ok;
+}
+
+export function deleteAppPin() {
+  removeAppPin();
+  commit({ hasPin: false, locked: false });
+}
+
+export function addPrivateNote(label: string, content: string) {
+  const next: PrivateNote = {
+    id: `note-${Date.now()}`,
+    label: label.trim() || `Private Note ${state.privateNotes.length + 1}`,
+    content: content.trim(),
+    createdAt: new Date().toISOString(),
+    mode: "note",
+    sharedAutomatically: false,
+  };
+  const updated = [next, ...state.privateNotes];
+  savePrivateNotes(updated);
+  commit({ privateNotes: updated });
+}
+
+export function removePrivateNote(id: string) {
+  const updated = state.privateNotes.filter((n) => n.id !== id);
+  savePrivateNotes(updated);
+  commit({ privateNotes: updated });
+}
+
+export function clearAllHistory() {
+  clearSOSTimers();
+  Object.values(KEYS).forEach((k) => storage.removeItem(k));
+  clearDiscretionStorage();
+  commit({
+    ...DEFAULT_STATE,
+    onboarded: true,
+    screen: "home",
+    role: "user",
+  });
+}
+
+/* --- Voice Guard --- */
+export function setVoiceGuard(patch: Partial<VoiceGuardConfig>) {
+  commit({ voiceGuard: { ...state.voiceGuard, ...patch } });
+}
+
+/* --- Contacts --- */
+export function addContact(c: TrustedContact) {
+  commit({ contacts: [...state.contacts, c] });
+}
+
+export function updateContact(id: string, patch: Partial<TrustedContact>) {
+  commit({ contacts: state.contacts.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
+}
+
+export function removeContact(id: string) {
+  commit({ contacts: state.contacts.filter((c) => c.id !== id) });
+}
+
+/* --- Settings & Subscription --- */
+export function setSettings(patch: Partial<AppState["settings"]>) {
+  if (typeof patch.neutralNotifications === "boolean") {
+    setNeutralNotificationsPref(patch.neutralNotifications);
+  }
+  commit({ settings: { ...state.settings, ...patch } });
+}
+
+export function subscribePlan(plan: PlanType) {
+  const payments: Payment[] = [...state.subscription.payments];
+  const now = new Date().toISOString().slice(0, 10);
+  if (plan !== "none") {
+    const amount = plan === "monthly" ? 10 : 30;
+    payments.unshift({
+      id: `pay-${Date.now()}`,
+      date: now,
+      amount,
+      description: `${plan === "monthly" ? "Monthly" : "Quarterly"} plan (Simulated)`,
+      status: "completed",
+    });
+  }
+  commit({ subscription: { plan, startedAt: now, payments } });
+}
+
+export function registerProfile(name: string, phone: string) {
+  const payments: Payment[] = [...state.subscription.payments];
+  const alreadyReg = Boolean(state.profile?.registered);
+  if (!alreadyReg) {
+    payments.unshift({
+      id: `reg-${Date.now()}`,
+      date: new Date().toISOString().slice(0, 10),
+      amount: 20,
+      description: "One-time registration (Simulated)",
+      status: "completed",
+    });
+  }
+  commit({
+    profile: { name, phone, registered: true, registeredAt: state.profile?.registeredAt || new Date().toISOString().slice(0, 10) },
+    subscription: { ...state.subscription, payments },
+  });
+}
+
+export function logoutDemoUser() {
+  clearSOSTimers();
+  commit({
+    profile: null,
+    subscription: { plan: "none", payments: [] },
+    sosRequest: null,
+    screen: "home",
+  });
+}
+
+/* --- Lessons & Coach --- */
+export function completeLesson(id: string) {
+  if (!state.lessons.completedIds.includes(id)) {
+    commit({ lessons: { completedIds: [...state.lessons.completedIds, id] } });
+  }
+}
+
+export function addCoachMessage(msg: CoachMessage) {
+  commit({ coachMessages: [...state.coachMessages, msg] });
+}
+
+/* --- Worker Actions --- */
+export function acceptWorkerRequest(id: string) {
+  commit({
+    workerQueue: state.workerQueue.map((r) => (r.id === id ? { ...r, status: "accepted" as const } : r)),
+    workerTab: "active",
+  });
+}
+
+export function declineWorkerRequest(id: string) {
+  commit({ workerQueue: state.workerQueue.map((r) => (r.id === id ? { ...r, status: "declined" as const } : r)) });
+}
+
+export function confirmArrival(id: string) {
+  commit({ workerQueue: state.workerQueue.map((r) => (r.id === id ? { ...r, arrivedAt: Date.now() } : r)) });
+}
+
+export function submitCompletion(id: string, notes: string, outcome: string) {
+  const target = state.workerQueue.find((r) => r.id === id);
+  const nextPayouts = target
+    ? [
+        {
+          id: `PAY-${Date.now().toString().slice(-4)}`,
+          requestId: target.id,
+          area: target.area,
+          amount: target.paymentStatus === "Reserved" ? 100 : 0,
+          date: new Date().toISOString().slice(0, 10),
+          status: target.paymentStatus === "Reserved" ? ("Approved" as const) : ("Reserved" as const),
+        },
+        ...state.workerPayouts,
+      ]
+    : state.workerPayouts;
+  commit({
+    workerQueue: state.workerQueue.map((r) =>
+      r.id === id ? { ...r, status: "completed" as const, completionNotes: notes, completionOutcome: outcome } : r
+    ),
+    workerPayouts: nextPayouts,
+    workerTab: "queue",
+  });
+}
+
+export function safetyCancelWorkerRequest(id: string, reason: string) {
+  commit({
+    workerQueue: state.workerQueue.map((r) =>
+      r.id === id ? { ...r, status: "safety_cancelled" as const, safetyCancelReason: reason } : r
+    ),
+    workerTab: "queue",
+  });
+}
+
+export function setWorkerAvailable(v: boolean) {
+  commit({ workerAvailable: v });
+}
+
+export function seedWorkerRequests() {
+  const area = DEMO_ADDIS_AREAS[Math.floor(Math.random() * DEMO_ADDIS_AREAS.length)];
+  const isReserved = Math.random() > 0.35;
+  const seeded: WorkerRequest = {
+    id: `REQ-${Math.floor(4100 + Math.random() * 800)}`,
+    area: area.name,
+    address: area.address,
+    lat: area.lat,
+    lng: area.lng,
+    distanceKm: Number((0.8 + Math.random() * 2.5).toFixed(1)),
+    paymentStatus: isReserved ? "Reserved" : "Not Reserved",
+    reservedAmountEtb: isReserved ? 100 : 0,
+    createdAt: Date.now(),
+    status: "pending",
+  };
+  commit({ workerQueue: [seeded, ...state.workerQueue], workerTab: "queue" });
+}
+
+/* --- Admin Actions --- */
+export function approveWorker(id: string) {
+  commit({
+    adminWorkers: state.adminWorkers.map((w) =>
+      w.id === id ? { ...w, status: "active" as const, verified: true, badgeLevel: "ID & Training Verified" } : w
+    ),
+  });
+}
+
+export function suspendWorker(id: string) {
+  commit({
+    adminWorkers: state.adminWorkers.map((w) =>
+      w.id === id ? { ...w, status: "inactive" as const } : w
+    ),
+  });
+}
+
+export function approvePayment(id: string) {
+  commit({ adminPayments: state.adminPayments.map((p) => (p.id === id ? { ...p, status: "approved" as const } : p)) });
+}
+
+export function rejectPayment(id: string) {
+  commit({ adminPayments: state.adminPayments.map((p) => (p.id === id ? { ...p, status: "rejected" as const } : p)) });
+}
+
+export function allocateFund(amount: number, purpose: string) {
+  commit({
+    fundAllocations: [
+      { id: `fa-${Date.now()}`, amount, purpose, date: new Date().toISOString().slice(0, 10) },
+      ...state.fundAllocations,
+    ],
+  });
+}
+
+export function resolveAppeal(id: string, status: "second_review" | "resolved" | "rejected", note?: string) {
+  commit({
+    adminAppeals: state.adminAppeals.map((a) =>
+      a.id === id ? { ...a, status, secondReviewNote: note ?? a.secondReviewNote } : a
+    ),
+  });
+}
+
+export function verifyAssistanceReview(id: string, verificationStatus: "verified" | "flagged") {
+  commit({
+    adminReviews: state.adminReviews.map((r) => (r.id === id ? { ...r, verificationStatus } : r)),
+  });
+}
+
+/* --- Deep links (?action=sos | voice-sos | support) --- */
+export function handleDeepLinkAction() {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search);
+  const action = params.get("action");
+  if (!action) return;
+
+  window.history.replaceState({}, "", window.location.pathname);
+
+  if (action === "sos") {
+    void triggerSOS("shortcut");
+  } else if (action === "voice-sos") {
+    commit({ role: "user", onboarded: true, screen: "home", voiceGuard: { ...state.voiceGuard, armed: true } });
+  } else if (action === "support") {
+    commit({ role: "user", onboarded: true, screen: "support" });
+  }
+}
+
+/* --- Cross-tab sync --- */
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key && Object.values(KEYS).includes(e.key)) {
+      state = loadState();
+      notify();
+    }
+  });
+}
+
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+};
+const getSnapshot = () => state;
+
+export function useAppState(): AppState {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+export { state as store };
