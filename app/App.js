@@ -4,6 +4,7 @@ import Opening from './src/Opening';
 import SosScreen from './src/SosScreen';
 import TrustedContacts from './src/TrustedContacts';
 import ContactAlert from './src/ContactAlert';
+import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
 const HELPERS = [['Test worker A', 'about 200 m'], ['Test worker B', 'about 450 m'], ['Test worker C', 'about 900 m']];
@@ -69,6 +70,13 @@ export default function App() {
     }), 1000);
     return () => clearTimeout(t);
   }, [req]);
+
+  useEffect(() => {
+    if (access !== 'full') return;
+    ensureUser()
+      .then((u) => console.log('Signed in:', u.uid))
+      .catch((e) => console.log('Sign-in failed:', e.code || e.message));
+  }, [access]);
 
   if (intro) return <Opening onDone={() => setIntro(false)} />;
 
