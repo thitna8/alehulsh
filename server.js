@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createProductionSosEngine } from "./sos-engine.js";
 import { askSafetyCoach } from "./safety-coach-ai.js";
 import { createComplianceAndBillingLedger } from "./compliance-ledger.js";
+import { createSupabaseStore } from "./supabase-store.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,8 +83,47 @@ const usersByUid = new Map(
   Array.from(usersByEmail.values()).map((u) => [u.uid, u])
 );
 
-// Session tokens: token -> uid
+const AUTH_SECRET = process.env.AUTH_SECRET || crypto.randomBytes(32).toString("hex");
+const supabaseStore = createSupabaseStore();
+
+// Session tokens: signed HMAC tokens + revocation set for signOut
 const sessions = new Map();
+const revokedTokens = new Set();
+
+function issueToken(uid) {
+  const payload = Buffer.from(
+    JSON.stringify({ uid, iat: Date.now(), nonce: crypto.randomBytes(8).toString("hex") }),
+    "utf8"
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", AUTH_SECRET).update(payload).digest("base64url");
+  const token = `${payload}.${sig}`;
+  sessions.set(token, uid);
+  return token;
+}
+
+function verifyToken(token) {
+  if (!token || revokedTokens.has(token)) return null;
+  if (sessions.has(token)) return sessions.get(token);
+
+  const dotIdx = token.indexOf(".");
+  if (dotIdx === -1) return null;
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  const expected = crypto.createHmac("sha256", AUTH_SECRET).update(payload).digest("base64url");
+  if (sig.length !== expected.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (parsed?.uid && usersByUid.has(parsed.uid)) {
+      sessions.set(token, parsed.uid);
+      return parsed.uid;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 // helpers/{uid}
 const helpers = new Map([
@@ -120,17 +160,19 @@ const reports = new Map();
 const accessLogs = [];
 
 function recordAccessLog(event, actorUid, targetId, outcome = "ok") {
-  accessLogs.unshift({
+  const log = {
     id: `log-${Date.now()}-${accessLogs.length + 1}`,
     event,
     actorUid,
     targetId,
     outcome,
     at: Date.now()
-  });
+  };
+  accessLogs.unshift(log);
   if (accessLogs.length > 100) {
     accessLogs.length = 100;
   }
+  void supabaseStore.insertAccessLog(log).catch(() => {});
 }
 
 // Active SSE watchers
@@ -370,10 +412,11 @@ function extractToken(req, urlObj) {
 
 function requireAuth(req, urlObj) {
   const token = extractToken(req, urlObj);
-  if (!token || !sessions.has(token)) {
+  const uid = verifyToken(token);
+  if (!uid) {
     throw makeError(401, "unauthenticated", "Authentication required: sign in first.");
   }
-  return { token, uid: sessions.get(token) };
+  return { token, uid };
 }
 
 function requireAdmin(req, urlObj) {
@@ -457,11 +500,12 @@ const server = http.createServer(async (req, res) => {
   const pathname = urlObj.pathname;
 
   try {
-    // Health & discovery
+    // Health & discovery (used by Render healthCheckPath)
     if (req.method === "GET" && pathname === "/api/health") {
       sendJson(res, 200, {
         ok: true,
-        mode: "local",
+        mode: supabaseStore.enabled ? "supabase" : "memory",
+        storage: supabaseStore.enabled ? "supabase" : "in-memory",
         helpersCount: helpers.size,
         requestsCount: requests.size
       });
@@ -473,12 +517,17 @@ const server = http.createServer(async (req, res) => {
       const { email, password } = await readJsonBody(req);
       const normalizedEmail = String(email || "").trim().toLowerCase();
       const user = usersByEmail.get(normalizedEmail);
-      if (!user || user.password !== String(password || "")) {
+      const pwValid =
+        user &&
+        (user.passwordHash
+          ? user.passwordHash === supabaseStore.hashPassword(password)
+          : user.password === String(password || ""));
+
+      if (!pwValid) {
         throw makeError(401, "auth/invalid-credential", "Invalid email or password.");
       }
 
-      const token = crypto.randomBytes(24).toString("hex");
-      sessions.set(token, user.uid);
+      const token = issueToken(user.uid);
 
       sendJson(res, 200, {
         token,
@@ -496,6 +545,7 @@ const server = http.createServer(async (req, res) => {
       const token = extractToken(req, urlObj);
       if (token) {
         sessions.delete(token);
+        revokedTokens.add(token);
       }
       sendJson(res, 200, { ok: true });
       return;

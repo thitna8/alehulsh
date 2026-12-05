@@ -39,7 +39,6 @@ export default function HomeScreen() {
     staleQueuedSos,
     isBrowserOnline,
   } = useAppState();
-  const { canInstall, promptInstall } = usePWAInstall();
   const [tipIndex, setTipIndex] = useState(0);
 
   const isOfflineNow = settings.offline || !isBrowserOnline;
@@ -58,24 +57,13 @@ export default function HomeScreen() {
 
       <div className="flex flex-col gap-5 px-4 py-5 sm:px-5">
         {/* Calm greeting */}
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="font-display text-[22px] font-bold text-[#102A43]">
-              {labels.greeting}, {firstName}
-            </h1>
-            <p className="mt-0.5 text-[14px] text-[#486581]">
-              You are safe to browse privately. Help is always one tap away.
-            </p>
-          </div>
-          {canInstall && (
-            <Button
-              variant="outline"
-              onClick={() => void promptInstall()}
-              className="!min-h-[38px] shrink-0 !px-3 !text-[12px]"
-            >
-              <Download className="h-3.5 w-3.5" /> Install
-            </Button>
-          )}
+        <div>
+          <h1 className="font-display text-[22px] font-bold text-[#102A43]">
+            {labels.greeting}, {firstName}
+          </h1>
+          <p className="mt-0.5 text-[14px] text-[#486581]">
+            You are safe to browse privately. Help is always one tap away.
+          </p>
         </div>
 
         {isOfflineNow && <OfflineBanner />}
