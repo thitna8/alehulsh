@@ -6,6 +6,7 @@ import TrustedContacts from './src/TrustedContacts';
 import ContactAlert from './src/ContactAlert';
 import HomeCards from './src/HomeCards';
 import Consent from './src/Consent';
+import Lessons from './src/Lessons';
 import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
@@ -128,7 +129,7 @@ export default function App() {
           <Card title="Legal information">Not available yet. It will be added after legal review.</Card>
           <Card title="Service directory">Not available yet. Organisations and phone numbers are being verified.</Card>
         </View>)}
-        {tab === 'learn' && (<View><Heading title="Safety lessons" sub="Prepared guidance. No lesson can guarantee safety." /><List items={LESSONS} /></View>)}
+        {tab === 'learn' && <Lessons items={LESSONS} onSos={() => setTab('sos')} />}
         {tab === 'helper' && (<View>
           <Heading title="Assistance Worker" sub="Demo view of what a paid assistance worker sees." />
           <Card><View style={s.between}><Text style={s.cardTitle}>{available ? 'Available' : 'Unavailable'}</Text><Switch value={available} onValueChange={setAvailable} trackColor={{ true: C.rose }} /></View></Card>
