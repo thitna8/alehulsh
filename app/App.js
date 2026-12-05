@@ -5,6 +5,7 @@ import SosScreen from './src/SosScreen';
 import TrustedContacts from './src/TrustedContacts';
 import ContactAlert from './src/ContactAlert';
 import HomeCards from './src/HomeCards';
+import Consent from './src/Consent';
 import { ensureUser } from './src/firebase';
 
 const C = { plum: '#101828', rose: '#D93C41', pink: '#FEF3F2', bg: '#F5F7FA', red: '#E5484D', grey: '#667085', white: '#FFFFFF', green: '#027A48' };
@@ -90,16 +91,7 @@ export default function App() {
   }
 
   if (access === 'none') {
-    return (
-      <ScrollView style={s.welcome} contentContainerStyle={s.welcomeIn}>
-        <Text style={s.logo}>አለሁልሽ</Text>
-        <Text style={s.tag}>I am here for you</Text>
-        <Card title="Your location">When you press SOS, the app finds your location. It is shared only if you send it to a contact.</Card>
-        <Card title="Please know">Safety cannot be guaranteed. Assistance workers are not available yet.</Card>
-        <Button title="I understand and agree" onPress={() => { setTab('sos'); setAccess('full'); }} />
-        <Button title="Free support only" kind="light" onPress={() => { setTab('support'); setAccess('support'); }} />
-      </ScrollView>
-    );
+    return <Consent onAgree={() => { setTab('sos'); setAccess('full'); }} onSupportOnly={() => { setTab('support'); setAccess('support'); }} />;
   }
 
   const searching = req.state === 'searching';
